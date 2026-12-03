@@ -3529,7 +3529,20 @@ class PerformanceMonitor:
                 if harness_groups:
                     extra_metrics = {"harness_groups": harness_groups}
             except Exception as _hg_exc:
-                logger.debug("harness_groups aggregation failed (ignored): %s", _hg_exc)
+                # v1.1.3: was a debug line only — the report then silently had no Gate
+                # scores at all and consumers saw "missing gates" with no cause. Log it at
+                # WARNING with the traceback and record the failure in the report so a
+                # consumer can tell "aggregation failed" from "nothing to measure".
+                logger.warning(
+                    "harness_groups aggregation failed — Gate A-G scores are missing from "
+                    "this report: %s: %s", type(_hg_exc).__name__, _hg_exc, exc_info=True,
+                )
+                extra_metrics = {
+                    "harness_groups_error": {
+                        "type": type(_hg_exc).__name__,
+                        "message": str(_hg_exc)[:500],
+                    }
+                }
 
         # SPEC-007: lineage는 태스크 유무와 무관하게 항상 포함 (감사 시 코드/모델 조합 역추적용)
         try:

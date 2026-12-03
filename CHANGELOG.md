@@ -1,5 +1,19 @@
 # Changelog
 
+## v1.1.3 (2026-12-03) — Field findings from a production Korean multi-agent platform
+
+Patch release driven by issues found running the SDK inside HAIR-Platform (a Korean human/AI work platform: chat, multi-agent teams, LangGraph pipelines). No CLI change; the result JSON gains two optional fields (below). **Intentional scoring changes** are marked.
+
+- 🐛 **Gate aggregation failures are no longer silent.** `PerformanceMonitor.generate_report()` swallowed any exception in `_compute_harness_groups` with a *debug* log line, so a report could come back with no Gate A–G scores and no cause. It now logs a **WARNING with the traceback** and puts `extra_metrics["harness_groups_error"] = {"type", "message"}` in the report, so consumers can tell "aggregation failed" from "nothing to measure".
+- 🐛 **HTML deliverables are scored on their visible text** (`ResponseQualityEvaluator`, new public helper `scoring_text()`). Tags, CSS and inline scripts used to dilute relevance and inflate word counts — a finished slide deck scored Gate A 0.54. The raw response is untouched. (Downstream code could not work around this itself: `TaskResult` is a frozen dataclass.)
+- 🐛 **Scoring change — Gate A completeness without expected elements** is now the share of the request's key words found in the answer (was *words / 150*), via the new `request_keywords()` (Korean particles and request endings removed: `출장비는` → `출장비`, `정리해줘` → `정리`). A short correct answer was penalised (0.68) and long off-topic text passed. `ResponseQualityEvaluator(keyword_completeness=False)` restores the length heuristic. Explicit `expected_elements` / ground truth behave as before.
+- 🐛 **Scoring change — relevance matches Korean words with particles attached.** Relevance is now the better of the old whitespace-token overlap and the keyword match, so non-Korean scores never go down.
+- 🐛 **Scoring change — degenerate output scores 0** on relevance and completeness: empty text or one sentence making up half or more of 6+ sentences (a generation loop — measured: one sentence repeated 40 times passed Gate A at 0.70). The evaluation carries `"degenerate": true`; helper `is_repetition_loop()`.
+- 🐛 **Scoring change — Gate F is "not measured" with fewer than two distinct agents.** A single agent's coordination score was a content-blind constant (e.g. 0.687) reported as a measurement. Gate F now returns `score=None` with `details.not_measured_reason` (schema updated).
+- 🐛 **LiveGuardrail: read-only search terms are data, not code.** `ToolParameterSafetyConfig.dangerous_patterns` matched the *quoted search arguments* of `grep` / `rg` / `ag` / `ack` / `git grep`, blocking harmless commands such as searching a codebase for the very patterns being guarded. Those arguments are dropped before matching; options (`rg --pre=CMD`), command substitution (`$(…)`, backticks) and every other command are still checked. Splitting respects quotes.
+- 🐛 **Claude Code hook state folder is anchored at the project root.** Session logs and the blocked-attempt audit were written to `<cwd>/.claude/.agent-evaluator/`, so `cd`-ing into a sub-folder created stray state folders inside the repository (seen as untracked files). The hook now walks up to the nearest `.git` / `pyproject.toml` / `setup.py` / `setup.cfg`, falling back to the cwd outside any project.
+- ✅ 15 new tests (`tests/test_v113_field_findings.py`); full suite 5,714 passed — the 36 failures in this environment (async/MCP tests) fail identically on v1.1.2.
+
 ## v1.1.2 (2026-11-25) — Dashboard fix for current FastAPI, Korean reasoning cues in Gate G
 
 Patch release — no change to the result JSON schema or CLI behavior. One intentional scoring change: Gate G's default Korean `reasoning_markers` (below).

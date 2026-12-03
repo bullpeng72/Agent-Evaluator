@@ -48,9 +48,16 @@ def compute(
     # calculate_coordination_score()의 overall_score(0-10)를 /10으로 정규화
     _coord_data: float | None = None
     _coord_total_interactions = 0
+    _f_not_measured_reason: str | None = None
     try:
         _coord_score_data = agent_coordination_tracker.calculate_coordination_score()
         _coord_total_interactions = _coord_score_data.get("total_interactions", 0)
+        # v1.1.3: a single agent cannot "coordinate" — the score was then a content-blind
+        # constant (low diversity term, e.g. 0.687) reported as a measurement. Fewer than
+        # two distinct agents -> not measured, with the reason in the group details.
+        if _coord_total_interactions > 0 and _coord_score_data.get("unique_agents", 0) < 2:
+            _f_not_measured_reason = "fewer than 2 distinct agents in the recorded interactions"
+            _coord_total_interactions = 0
         if _coord_total_interactions > 0:
             _coord_data = float(min(1.0, max(0.0,
                 _coord_score_data.get("overall_score", 0.0) / 10.0
@@ -183,4 +190,5 @@ def compute(
         "avg_role_compliance": round(_avg_role, 4) if _avg_role is not None else None,
         "avg_conflict_resolution": round(_avg_conflict_res, 4) if _avg_conflict_res is not None else None,
         "insufficient_data_warnings": _f_insufficient if _f_insufficient else None,
+        "not_measured_reason": _f_not_measured_reason if _f_s is None else None,
     }, f_score=True)

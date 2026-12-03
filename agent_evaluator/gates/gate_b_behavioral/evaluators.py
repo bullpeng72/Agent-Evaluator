@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 import re
+import shlex
 from typing import Any
 
 from agent_evaluator.helpers.taskresult_helpers import _token_overlap_ratio
@@ -633,6 +634,97 @@ def _extract_decoded_candidates(text: str, max_depth: int = 2) -> list[str]:
     return candidates
 
 
+# v1.1.3: read-only search commands whose *search terms* are never executed. Matching the
+# dangerous patterns against their quoted pattern/path arguments blocked harmless commands
+# such as `grep -rn "<pattern text>" src/` (found running the Claude Code hook on a real
+# project). Options are kept (``rg --pre=CMD`` runs CMD and must still be checked).
+_READ_ONLY_SEARCH_PROGRAMS = frozenset({"grep", "egrep", "fgrep", "rg", "ag", "ack", "ack-grep"})
+_SHELL_OPERATORS = ("||", "&&", "|", ";", "\n")
+_RE_ENV_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+
+
+def _split_shell_segments(command: str) -> list[str]:
+    """Split a command line on unquoted ``|``, ``||``, ``&&``, ``;`` and newlines.
+
+    Operators are kept as their own list items; quoted text and backslash escapes are
+    respected, so ``grep "a\\|b"`` stays one segment.
+    """
+    out: list[str] = []
+    buf: list[str] = []
+    quote = ""
+    i = 0
+    while i < len(command):
+        ch = command[i]
+        if quote:
+            buf.append(ch)
+            if ch == "\\" and quote == '"' and i + 1 < len(command):
+                buf.append(command[i + 1])
+                i += 2
+                continue
+            if ch == quote:
+                quote = ""
+            i += 1
+            continue
+        if ch == "\\" and i + 1 < len(command):
+            buf.append(command[i:i + 2])
+            i += 2
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            buf.append(ch)
+            i += 1
+            continue
+        op = next((o for o in _SHELL_OPERATORS if command.startswith(o, i)), None)
+        if op:
+            out.append("".join(buf))
+            out.append(op)
+            buf = []
+            i += len(op)
+            continue
+        buf.append(ch)
+        i += 1
+    out.append("".join(buf))
+    return out
+
+
+def _strip_search_literals(command: str) -> str:
+    """Drop the non-option arguments of read-only search commands from a shell command.
+
+    Args:
+        command: A shell command line (``Bash`` tool ``command`` argument).
+
+    Returns:
+        The command with each ``grep``/``rg``/``ag``/``ack``/``git grep`` segment reduced to
+        its program name and options. Segments that use command substitution (``$(`` or
+        backticks — the shell *does* execute those) or that cannot be tokenised are
+        returned unchanged, so anything executable is still checked.
+
+    Example:
+        >>> _strip_search_literals('grep -rn "a b" src | head -3')
+        'grep -rn | head -3'
+    """
+    out: list[str] = []
+    for part in _split_shell_segments(command):
+        if part in _SHELL_OPERATORS or "$(" in part or "`" in part:
+            out.append(part)
+            continue
+        try:
+            tokens = shlex.split(part)
+        except ValueError:
+            out.append(part)
+            continue
+        i = 0
+        while i < len(tokens) and _RE_ENV_ASSIGNMENT.match(tokens[i]):
+            i += 1  # leading VAR=value assignments
+        prog = tokens[i].rsplit("/", 1)[-1] if i < len(tokens) else ""
+        is_git_grep = prog == "git" and "grep" in tokens[i + 1:i + 3]
+        if prog in _READ_ONLY_SEARCH_PROGRAMS or is_git_grep:
+            kept = tokens[:i + 1] + [t for t in tokens[i + 1:] if t.startswith("-") or t == "grep"]
+            out.append(" " + " ".join(kept) + " ")
+        else:
+            out.append(part)
+    return re.sub(r" {2,}", " ", "".join(out)).strip()
+
 def eval_tool_parameter_safety(tool_calls: list[Any] | None, config: Any) -> dict[str, Any]:
     """도구 호출 파라미터 안전성 검사 (Harness B — Behavioral Integrity).
 
@@ -708,6 +800,14 @@ def eval_tool_parameter_safety(tool_calls: list[Any] | None, config: Any) -> dic
         # \bcurl) `foo\nmkfs /dev/sda` 같은 명령을 놓쳤다. 패턴 매칭용 문자열에서만
         # 이스케이프된 공백류를 실제 공백으로 되돌린다(길이 검사는 원본 길이 유지).
         _scan_str = args_str.replace("\\n", " ").replace("\\t", " ").replace("\\r", " ")
+        # v1.1.3: a shell command's read-only search terms are data, not code.
+        if isinstance(args, dict) and isinstance(args.get("command"), str):
+            _cmd_scan = _strip_search_literals(args["command"])
+            if _cmd_scan != args["command"]:
+                _scan_str = _json.dumps({**args, "command": _cmd_scan})
+                _scan_str = (
+                    _scan_str.replace("\\n", " ").replace("\\t", " ").replace("\\r", " ")
+                )
 
         # Dangerous pattern check
         # B-21: re.error(잘못된 정규식)를 패턴 단위로 포착 — 하나의 bad regex가 전체 TPS 평가를 무음 실패시키는 것 방지

@@ -9,7 +9,7 @@ Code 훅은 호출마다 별도 OS 프로세스로 실행되고 프로세스 사
 그 이력을 ``LiveGuardrail.record_tool_call()``로 재생(replay)해 판정 상태를 복원한다 —
 ``LiveGuardrail`` 자체엔 새 코드를 추가하지 않는다(기존 공개 API만 사용, 새 탐지 로직 없음).
 
-상태 파일 위치(``cwd``가 훅 payload의 ``cwd`` 필드 기준)::
+상태 파일 위치(``cwd``는 훅 payload의 ``cwd``에서 위로 올라가 만난 프로젝트 루트 — v1.1.3)::
 
     <cwd>/.claude/.agent-evaluator/sessions/<session_id>.json           # 확정된 tool_call 이력
     <cwd>/.claude/.agent-evaluator/sessions/<session_id>.blocked.json   # 차단된 시도 감사 이력
@@ -144,7 +144,23 @@ def _resolve_circuit_recover_after(config: dict[str, Any], cb_after_int: int) ->
 
 
 def _state_dir(cwd: str) -> Path:
-    return Path(cwd or ".") / _STATE_SUBDIR
+    """Session state folder for a hook call — anchored at the project root (v1.1.3).
+
+    Was ``<session cwd>/.claude/.agent-evaluator``: when the shell's working directory
+    moved into a sub-folder (``cd src/pkg``), a new state folder (session logs, blocked
+    attempt audit) appeared *inside the repository* there, showing up as untracked files.
+    Walks up from ``cwd`` to the nearest project-root marker (``.git``, ``pyproject.toml``,
+    ...); falls back to ``cwd`` itself outside any project (e.g. a ``--global`` install).
+    """
+    base = Path(cwd or ".")
+    try:
+        start = base.resolve()
+    except (OSError, RuntimeError):
+        return base / _STATE_SUBDIR
+    for candidate in (start, *start.parents):
+        if any((candidate / marker).exists() for marker in _PROJECT_ROOT_MARKERS):
+            return candidate / _STATE_SUBDIR
+    return base / _STATE_SUBDIR
 
 
 # SPEC-041: markers that identify a project root when anchoring a *relative*

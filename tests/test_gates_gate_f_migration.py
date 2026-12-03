@@ -149,5 +149,5 @@ class TestGateFMigrationEquivalence:
         assert set(details.keys()) == {
             "coordination_score", "avg_tool_selection_f1", "avg_consensus",
             "avg_propagation", "avg_role_compliance", "avg_conflict_resolution",
-            "insufficient_data_warnings",
+            "insufficient_data_warnings", "not_measured_reason",  # v1.1.3
         }

@@ -191,7 +191,11 @@
             "avg_propagation": { "$ref": "#/$defs/rate" },
             "avg_role_compliance": { "$ref": "#/$defs/rate" },
             "avg_conflict_resolution": { "$ref": "#/$defs/rate" },
-            "insufficient_data_warnings": { "$ref": "#/$defs/warnings" }
+            "insufficient_data_warnings": { "$ref": "#/$defs/warnings" },
+            "not_measured_reason": {
+              "type": ["string", "null"],
+              "description": "v1.1.3 — why Gate F was not measured (e.g. fewer than 2 distinct agents)."
+            }
           }
         }
       }

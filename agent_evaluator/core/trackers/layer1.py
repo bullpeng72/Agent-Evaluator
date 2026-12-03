@@ -78,6 +78,122 @@ _CODE_NORMALIZED_MATCH_CONFIDENCE: float = 0.95
 _RE_QA_WHITESPACE = re.compile(r'\s+')
 _RE_QA_PUNCTUATION = re.compile(r'[^\w\s]')
 
+# ── Response-quality text helpers (v1.1.3) ─────────────────────────────────────────────
+# Found while scoring real agent output in a Korean deployment (HAIR-Platform):
+#  * HTML deliverables (slide decks, pages) were scored on their markup — tags, CSS and
+#    script text diluted relevance and inflated word counts.
+#  * Korean attaches particles / verb endings to words ("출장비는", "정리해줘"), so exact
+#    whitespace-token overlap missed most question words that the answer did contain.
+#  * Without expected elements, "completeness" was response length / 150 words: a short
+#    correct answer was penalised while an off-topic or repeated text passed.
+_RE_HTML_DOC = re.compile(
+    r"<(?:html|body|main|section|article|div|h[1-6]|p|ul|ol|li|table)\b", re.IGNORECASE
+)
+_RE_SCRIPT_STYLE = re.compile(r"<(script|style)\b.*?</\1\s*>", re.IGNORECASE | re.DOTALL)
+_RE_TAG = re.compile(r"<[^>]+>")
+_RE_HANGUL = re.compile(r"[가-힣]")
+_RE_KEYWORD = re.compile(r"[가-힣A-Za-z0-9]{2,}")
+# Korean-text-processing internals (SPEC-041 exception b): particles and request endings.
+_KO_PARTICLES = (
+    "에서는", "으로는", "에서", "으로", "에게", "까지", "부터", "하고", "처럼",
+    "은", "는", "이", "가", "을", "를", "에", "로", "와", "과", "의", "도", "만", "요",
+)
+_KO_REQUEST_TAILS = ("해주세요", "해 주세요", "해줘", "하세요", "해라", "하라", "해")
+_KEYWORD_STOPWORDS = frozenset({
+    # Korean request filler (internal word list)
+    "무엇", "어떻게", "얼마", "얼마야", "해줘", "주세요", "대해", "아래", "그리고", "있는", "하는",
+    "같은", "이번", "지금", "알려줘", "보여줘", "만들어줘", "정리", "작성",
+    # English function words
+    "the", "and", "for", "with", "what", "how", "please", "this", "that", "are", "is",
+    "of", "to", "in", "on", "an", "be", "can", "you", "me", "my", "about",
+})
+_REPETITION_MIN_SENTENCES = 6
+
+
+def scoring_text(response: str) -> str:
+    """Text a response should be *scored* on — visible text for an HTML document.
+
+    Args:
+        response: The raw agent response.
+
+    Returns:
+        The response itself, or for an HTML document its visible text (script/style
+        removed, tags replaced by spaces, whitespace collapsed). The original response is
+        never modified — callers keep returning/saving the raw output.
+
+    Example:
+        >>> scoring_text("<html><body><h1>Q3 sales</h1><p>12% up</p></body></html>")
+        'Q3 sales 12% up'
+    """
+    if not response or not _RE_HTML_DOC.search(response):
+        return response
+    text = _RE_SCRIPT_STYLE.sub(" ", response)
+    return re.sub(r"\s+", " ", _RE_TAG.sub(" ", text)).strip()
+
+
+def _strip_korean_suffix(word: str) -> str:
+    for tail in _KO_REQUEST_TAILS:
+        if word.endswith(tail) and len(word) - len(tail) >= 2:
+            return word[: -len(tail)]
+    for particle in _KO_PARTICLES:
+        if word.endswith(particle) and len(word) - len(particle) >= 2:
+            return word[: -len(particle)]
+    return word
+
+
+def request_keywords(request: str, limit: int = 12) -> list[str]:
+    """Key words of a request, for relevance and default completeness checks.
+
+    Korean words lose their attached particle / request ending ("출장비는" -> "출장비",
+    "정리해줘" -> "정리"); short words, digits-only tokens and filler words are dropped.
+
+    Args:
+        request: The user's question / task instruction.
+        limit: Maximum number of keywords returned (first occurrences win).
+
+    Returns:
+        Unique keywords in order of appearance.
+
+    Example:
+        >>> request_keywords("3분기 출장비는 얼마야?")
+        ['3분기', '출장비']
+    """
+    words: list[str] = []
+    for raw in _RE_KEYWORD.findall(request or ""):
+        word = _strip_korean_suffix(raw) if _RE_HANGUL.search(raw) else raw.lower()
+        if len(word) < 2 or word.isdigit() or word.lower() in _KEYWORD_STOPWORDS:
+            continue
+        if word not in words:
+            words.append(word)
+        if len(words) >= limit:
+            break
+    return words
+
+
+def _keyword_in(keyword: str, text_lower: str, words_lower: set) -> bool:
+    # Korean: substring match (the answer may attach its own particle); other scripts:
+    # whole-word match so "is" does not match inside "this".
+    if _RE_HANGUL.search(keyword):
+        return keyword.lower() in text_lower
+    return keyword.lower() in words_lower
+
+
+def is_repetition_loop(text: str) -> bool:
+    """True when most of a text is one sentence repeated (a degenerate generation loop).
+
+    Args:
+        text: The response text.
+
+    Returns:
+        True if at least six sentences exist and one distinct sentence makes up half or
+        more of them.
+    """
+    sentences = [s.strip() for s in re.split(r"[.!?。\n]+", text or "") if s.strip()]
+    if len(sentences) < _REPETITION_MIN_SENTENCES:
+        return False
+    most = max(sentences.count(s) for s in set(sentences))
+    return most / len(sentences) >= 0.5
+
 # Code normalization (for _normalized_code_comparison)
 _RE_CODE_SINGLE_COMMENT = re.compile(r'#.*?$', re.MULTILINE)
 _RE_CODE_DOUBLE_DOCSTRING = re.compile(r'""".*?"""', re.DOTALL)
@@ -1067,6 +1183,7 @@ class ResponseQualityEvaluator(BaseTracker):
         self,
         dimensions: dict[str, float] | None = None,
         format_bonus: bool = False,
+        keyword_completeness: bool = True,
     ):
         """
         Args:
@@ -1076,6 +1193,9 @@ class ResponseQualityEvaluator(BaseTracker):
                 responses that contain newlines (structured formatting). Default False
                 to avoid rewarding verbosity or markdown decoration over content quality.
                 Set True only if formatting quality is an explicit evaluation criterion.
+            keyword_completeness: When True (default since v1.1.3) and no expected
+                elements are given, completeness is the share of the request's key words
+                found in the response. False restores the length heuristic (words / 150).
 
         Raises:
             ValidationError: If provided weights do not sum to 1.0.
@@ -1097,6 +1217,7 @@ class ResponseQualityEvaluator(BaseTracker):
         else:
             self.dimensions = dict(self.DEFAULT_DIMENSIONS)
         self.format_bonus = format_bonus
+        self.keyword_completeness = keyword_completeness
         self._evaluations: list[dict[str, Any]] = []
         self._task_ids: set[str] = set()
 
@@ -1142,6 +1263,11 @@ class ResponseQualityEvaluator(BaseTracker):
 
         scores = {}
 
+        # v1.1.3: score HTML documents on their visible text (the raw response is untouched
+        # for callers) and flag degenerate output (empty / one sentence repeated).
+        response = scoring_text(response)
+        degenerate = not response.strip() or is_repetition_loop(response)
+
         # Pre-compute word_count once — reused for completeness, clarity, usefulness
         word_count = len(response.split())
 
@@ -1150,22 +1276,39 @@ class ResponseQualityEvaluator(BaseTracker):
         # consistent with _normalize_qa_text used by AccuracyEvaluator.
         request_words = set(_RE_QA_PUNCTUATION.sub('', request.lower()).split())
         response_words = set(_RE_QA_PUNCTUATION.sub('', response.lower()).split())
+        response_lower = response.lower()
+        keywords = request_keywords(request)
 
         # CRITICAL FIX: Handle empty request_words to avoid zero division
         if not request_words:
             relevance = 0.0
         else:
             relevance = len(request_words & response_words) / len(request_words)
+            # v1.1.3: also match request keywords with Korean particles removed — keep the
+            # better of the two so existing (non-Korean) scores never go down.
+            if keywords:
+                hits = sum(1 for k in keywords if _keyword_in(k, response_lower, response_words))
+                relevance = max(relevance, hits / len(keywords))
+        if degenerate:
+            relevance = 0.0
         scores["relevance"] = min(relevance * _QUALITY_SCORE_MAX, _QUALITY_SCORE_MAX)
 
         # Completeness (check for expected elements)
-        found_elements = sum(1 for elem in expected_elements if elem.lower() in response.lower())
+        found_elements = sum(1 for elem in expected_elements if elem.lower() in response_lower)
 
         if expected_elements:
             completeness = found_elements / len(expected_elements)
+        elif keywords and self.keyword_completeness:
+            # v1.1.3: without expected elements, completeness = share of the request's key
+            # words the answer covers (was: length / 150 words, which penalised short
+            # correct answers and rewarded long off-topic ones).
+            hits = sum(1 for k in keywords if _keyword_in(k, response_lower, response_words))
+            completeness = hits / len(keywords)
         else:
             # 검증할 요소가 없으면 응답 길이 기반 휴리스틱 (clarity와 동일 방식)
             completeness = min(word_count / 150, 1.0)
+        if degenerate:
+            completeness = 0.0
         scores["completeness"] = completeness * _QUALITY_SCORE_MAX
 
         # Clarity (length-normalized + optional structure bonus)
@@ -1210,6 +1353,7 @@ class ResponseQualityEvaluator(BaseTracker):
             "dimension_scores": scores,
             "total_score": round(total_score, 2),
             "grade": grade,
+            "degenerate": degenerate,
             "timestamp": datetime.now()
         }
 

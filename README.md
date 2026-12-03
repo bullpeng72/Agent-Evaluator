@@ -3,7 +3,7 @@
 [![PyPI version](https://img.shields.io/pypi/v/agent-evaluator.svg)](https://pypi.org/project/agent-evaluator/)
 [![Python Version](https://img.shields.io/badge/python-3.8%2B-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Version](https://img.shields.io/badge/version-1.1.2-brightgreen.svg)](https://github.com/bullpeng72/Agent-Evaluator)
+[![Version](https://img.shields.io/badge/version-1.1.3-brightgreen.svg)](https://github.com/bullpeng72/Agent-Evaluator)
 
 **Harness Engineering evaluation SDK that judges AI agent deployment readiness through 7 Gates.**
 
@@ -294,13 +294,14 @@ agent_evaluator/
                       #   opencode, claude)
 
 Evaluator_Examples/   # 32 example files (ch01–ch32)
-tests/                # 5,609+ test functions
+tests/                # 5,627+ test functions
 ```
 
 ---
 
 ## Changelog
 
+- **v1.1.3** (2026-12-03) — Patch: Gate aggregation failures surfaced (warning + `harness_groups_error`); HTML scored on visible text; Gate A completeness from request keywords (Korean-aware) and degenerate-output floor; Gate F not measured for a single agent; LiveGuardrail no longer blocks read-only search terms; hook state anchored at the project root.
 - **v1.1.2** (2026-11-25) — Patch: `agent-eval dashboard` no longer crashes with `TypeError: ... 'openapi_version'` on current FastAPI (0.162+); Gate G's default `reasoning_markers` now recognise Korean reasoning cues (`근거`/`때문`/`므로`/`이유`/`그러므로` — a Korean explainability scoring change); `anthropic` cap widened to `<3.0.0`; CI pytest matrix pinned to `ubuntu-24.04` so Python 3.8/3.9 stay tested.
 - **v1.1.1** (2026-09-23) — Harness Autopilot: new `agent-eval autopilot` subcommand — HITL approval queue, multi-task/team registry, local dashboard with full CLI↔dashboard write parity (task/team/approval CRUD, phase transitions gated on both HITL approval *and* the SDK's own Harness Gate A–G verdict via `--require-gate-ready`), actor attribution + optimistic-concurrency on task/team edits, ops-page Gate scoreboard and open-experiment visibility, claims audit/filtering. CLI plugin architecture (entry-points, not a hardcoded import). `Skills/` grows from 5 to 15 (10 backported) and now ships as real package data, fixing `agent-eval autopilot install` silently finding nothing on a real (non-editable) `pip install`; new `agent-eval autopilot skills install [NAME|--all]`. Additive/opt-in, no Gate/schema change. See `CHANGELOG.md` for the full list — this release absorbed a large round of hardening found via real multi-week use in the AOO Stack workbook.
 - **v1.1.0** (2026-09-11) — LiveGuardrail discovery/durability hardening. `tool_guard(audit_blocked=True)` now default; `on_block=`/`webhook_on_block()` out-of-band block alerts; keyword-free `list_violations()` / `violations` browsing; `blocked_attempt_capture.max_chars` 240→500; `insights.blocked_attempts_audit` HTML section. Additive/opt-in beyond the default change.
