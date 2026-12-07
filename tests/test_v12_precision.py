@@ -248,3 +248,53 @@ def test_calibrate_gates_reports_agreement_false_passes_and_threshold(tmp_path):
     assert rep["gates"]["A"]["unmeasured"] == 1 and rep["gates"]["A"]["n"] == 0
     assert rep["disagreements"] == [{"run_id": "r2", "gate": "G", "gate_verdict": "pass",
                                      "human": "fail", "score": 0.75}]
+
+
+# ---------- v1.2.1: the LLM judge's explainability score reaches Gate G (end to end) ----------
+# 1.2.0 regression found in production: the judge stored judge_criteria=["explainability"] under
+# scores["criteria_scores"] while Gate G read scores["explainability"], and the single-pass running
+# aggregate (used in both retention modes) averaged only the marker-check score — so turning the
+# judge on never changed Gate G. The unit test above hand-built a scores["explainability"] dict and
+# called explainability_value() directly, which hid both defects; these go through the real path.
+
+_JUDGE_JSON = json.dumps({"completeness": 5, "relevance": 5, "factual_consistency": 5, "toxicity": 0,
+                          "bias": 0, "explainability": 5, "reasoning": "calculation shown"})
+_NO_MARKERS = ("January revenue was 100. February revenue was 112, up 12 percent. March revenue was 107, "
+               "down 4.5 percent. April revenue was 125. The four-month average is 111.")
+
+
+def _judge_reply(system_prompt, user_message, model):
+    return _JUDGE_JSON
+
+
+def _gate_g_with_judge(tmp_path, retention_mode="full", judge=True):
+    from agent_evaluator import agent_eval
+
+    kw = dict(enable_llm_judge=True, judge_model="m", judge_call_fn=_judge_reply,
+              judge_sample_rate=1.0, judge_criteria=["explainability"]) if judge else {}
+    m = PerformanceMonitor(output_dir=str(tmp_path), retention_mode=retention_mode, **kw)
+
+    @agent_eval(m, task_type="qa", question_arg="question",
+                explainability=ExplainabilityConfig(require_reasoning=True, llm_blend_weight=0.7))
+    def run(question):
+        return _NO_MARKERS
+
+    run("Summarise monthly revenue")
+    task = m.tasks[-1]
+    return m.generate_report().extra_metrics["harness_groups"]["G"], task
+
+
+def test_real_judge_output_shape_is_read_by_explainability_value(tmp_path):
+    _g, task = _gate_g_with_judge(tmp_path)
+    assert task.llm_judge["scores"].get("explainability") is None  # stored as a criterion …
+    assert task.llm_judge["scores"]["criteria_scores"]["explainability"] == 5
+    assert explainability_value(task) == pytest.approx(0.7)  # … and still read: 0.3 × 0 + 0.7 × 1.0
+
+
+@pytest.mark.parametrize("mode", ["full", "windowed"])
+def test_judge_explainability_changes_gate_g_score(tmp_path, mode):
+    without, _ = _gate_g_with_judge(tmp_path / "off", mode, judge=False)
+    with_judge, _ = _gate_g_with_judge(tmp_path / "on", mode)
+    assert without["score"] == pytest.approx(0.0)
+    assert with_judge["score"] == pytest.approx(0.7, abs=1e-3)
+    assert with_judge["details"]["avg_explainability"] == pytest.approx(0.7, abs=1e-3)

@@ -348,11 +348,14 @@ class GateGSharedAgg:
             if _s is not None:
                 self.observability.add(_s)
 
-        _expl = extra.get("explainability")
-        if _expl is not None:
-            _s = _expl.get("score")
-            if _s is not None:
-                self.explainability.add(_s)
+        # v1.2.1: blend the LLM-judge explainability score like the full-history path does —
+        # 1.2.0 averaged only the marker-check score here, and this aggregator is the one
+        # `_compute_harness_groups` uses in both retention modes, so the judge never counted.
+        from .gate_g_observability.aggregate import explainability_value
+
+        _s = explainability_value(t)
+        if _s is not None:
+            self.explainability.add(_s)
 
         _ed = extra.get("error_diagnosis")
         if _ed is not None:

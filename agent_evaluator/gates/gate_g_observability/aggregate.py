@@ -24,7 +24,12 @@ def _judge_explainability(task: Any) -> float | None:
     lj = getattr(task, "llm_judge", None) or (getattr(task, "extra", None) or {}).get("llm_judge")
     if not isinstance(lj, dict) or lj.get("skipped") or lj.get("error"):
         return None
-    raw = (lj.get("scores") or {}).get("explainability")
+    scores = lj.get("scores") or {}
+    raw = scores.get("explainability")
+    if raw is None:
+        # v1.2.1: LLMJudge stores judge_criteria=["explainability"] under scores["criteria_scores"] — 1.2.0
+        # only read scores["explainability"], so the judge never reached Gate G.
+        raw = (scores.get("criteria_scores") or {}).get("explainability")
     try:
         return min(1.0, max(0.0, float(raw) / 5.0)) if raw is not None else None
     except (TypeError, ValueError):

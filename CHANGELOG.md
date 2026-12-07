@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.2.1 (2026-12-07) — LLM-judge explainability now reaches Gate G
+
+Fix found by running the 1.2.0 judge on a production Korean platform's golden set (15 human-labelled outputs, local 35B judge): with `judge_criteria=["explainability"]` the judge ran and scored every output, yet Gate G was identical with and without it.
+
+- 🐛 **Judge explainability score was read from the wrong key.** `LLMJudge` stores `judge_criteria` scores under `scores["criteria_scores"]`, but `explainability_value()` read only `scores["explainability"]`. It now falls back to `criteria_scores["explainability"]`.
+- 🐛 **The running Gate G aggregate ignored the judge.** `GateGSharedAgg.update()` — the aggregator `_compute_harness_groups` uses in both `retention_mode`s — averaged only the marker-check score (`extra["explainability"]["score"]`), so the v1.2 blend in `explainability_value()` was never applied to the report. It now averages `explainability_value(task)` (the check, the judge, or their `llm_blend_weight` blend). **Scoring change** only for monitors with the judge on and `"explainability"` in `judge_criteria`; without the judge Gate G is unchanged.
+- ✅ 3 end-to-end tests (`tests/test_v12_precision.py`) through the real judge output shape, `record_task` and `generate_report()` in both retention modes — they fail on 1.2.0. The 1.2.0 unit test hand-built `scores["explainability"]` and called `explainability_value()` directly, which hid both defects.
+
 ## v1.2.0 (2026-12-07) — v1.2 scoring: verified-outcome Gate A, non-answer detection, measurement states, per-Gate isolation, local-model judge, profiles
 
 Accuracy release (Phase 1 of the "precise and flexible SDK" plan), driven by measurements on a Korean multi-agent platform (39 agents, 8 pipelines). Scoring rules change by default — reports carry `overall.scoring_version = "1.2"`, so do not compare `overall` scores across versions; every change has an opt-out.
