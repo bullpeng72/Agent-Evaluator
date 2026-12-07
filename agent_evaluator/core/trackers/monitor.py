@@ -404,6 +404,26 @@ class PerformanceMonitor:
         # ground_truth/context에서 Gate E의 기존 _PII_PATTERNS를 재사용해 마스킹한다.
         enable_pii_redaction: bool = False,
         pii_redaction_categories: list[str] | None = None,
+        # v1.2: how Gate A counts TCR — "verified" (default: only tasks whose outcome was
+        # checked) or "legacy" (v1.1.x: every task that returned without error).
+        gate_a_tcr_mode: str = "verified",
+        # v1.2: Gates that do not apply to this monitor's runs — {gate_id: reason}. They get
+        # measurement.state "not_applicable" (no score, not counted in overall / coverage).
+        not_applicable_gates: dict[str, str] | None = None,
+        # v1.2: LLM-judge transport — a local / self-hosted model or the host's own gateway.
+        # judge_provider: "anthropic" | "openai" | "ollama" | "openai_compatible" | "custom".
+        # judge_call_fn(system_prompt, user_message, model) -> text routes every judge call
+        # through the host (its model queue, quotas, logging).
+        judge_provider: str | None = None,
+        judge_base_url: str | None = None,
+        judge_call_fn: Callable[[str, str, str], Any] | None = None,
+        judge_request_timeout: float | None = None,
+        judge_think: bool | None = False,
+        # v1.2: evaluation profile — "qa" / "document" / "code" / "structured" / "message" /
+        # "review" / "rag" / "tool_use" / "multi_agent" / "legacy", an EvalProfile, or "auto"
+        # (picked from the recorded tasks at report time). See agent_evaluator.profiles.
+        # Explicit arguments (not_applicable_gates, gate_a_tcr_mode, judge_criteria) win.
+        profile: Any = None,
     ):
         """
         Initialize Performance Monitor
@@ -599,6 +619,25 @@ class PerformanceMonitor:
         self._ttft_variability_config = ttft_variability_config
         self._cost_predictability_config = cost_predictability_config
         self._gate_a_tcr_weight = max(0.0, min(1.0, float(gate_a_tcr_weight)))
+        from agent_evaluator.gates.gate_a_goal.aggregate import TCR_MODES as _TCR_MODES
+        if gate_a_tcr_mode not in _TCR_MODES:
+            raise ValueError(f"gate_a_tcr_mode must be one of {_TCR_MODES}, got {gate_a_tcr_mode!r}")
+        # v1.2: evaluation profile (explicit arguments win over the profile's defaults)
+        from agent_evaluator.profiles import resolve_profile as _resolve_profile
+        self._profile_auto: bool = profile == "auto"
+        self.profile = _resolve_profile(profile)
+        if self.profile is not None:
+            if self.profile.gate_a_tcr_mode and gate_a_tcr_mode == "verified":
+                gate_a_tcr_mode = self.profile.gate_a_tcr_mode
+            if judge_criteria is None and self.profile.judge_criteria:
+                judge_criteria = list(self.profile.judge_criteria)
+        self.gate_a_tcr_mode: str = gate_a_tcr_mode
+        self._not_applicable_gates: dict[str, str] = {}
+        if self.profile is not None:
+            for _gid, _why in self.profile.not_applicable_gates.items():
+                self.set_gate_not_applicable(_gid, f"profile {self.profile.name}: {_why}")
+        for _gid, _why in (not_applicable_gates or {}).items():  # explicit — overrides the profile
+            self.set_gate_not_applicable(_gid, _why)
         self._gate_c_tcr_weight = max(0.0, min(1.0, float(gate_c_tcr_weight)))
         self._gate_b_loop_weight = max(0.0, min(1.0, float(gate_b_loop_weight)))
         # SPEC-002: 전 Gate 공통 최소 표본 가드 기본값
@@ -759,6 +798,11 @@ class PerformanceMonitor:
                     escalation_model=judge_escalation_model,
                     escalation_threshold=judge_escalation_threshold,
                     seed=judge_seed,
+                    provider=judge_provider,
+                    base_url=judge_base_url,
+                    call_fn=judge_call_fn,
+                    request_timeout=judge_request_timeout,
+                    think=judge_think,
                 )
                 logger.info("LLM Judge enabled (model=%s, sample_rate=%s)", self.llm_judge.model, judge_sample_rate)
             except ImportError as e:
@@ -3374,11 +3418,19 @@ class PerformanceMonitor:
             for k in (
                 "enable_hallucination_detection", "enable_security_metrics",
                 "enable_llm_judge", "enable_anomaly_detection",
-                "gate_a_tcr_weight", "gate_c_tcr_weight", "gate_b_loop_weight",
+                "_gate_a_tcr_weight", "_gate_c_tcr_weight", "_gate_b_loop_weight",
+                "gate_a_tcr_mode",
                 "use_semantic_hallucination", "use_korean_tokenizer",
             )
         }
+        # v1.2: report the weights under their public names (they are stored with a leading
+        # underscore, so until v1.1.3 they never reached the fingerprint).
+        _cfg = {k.lstrip("_"): v for k, v in _cfg.items()}
         _cfg = {k: v for k, v in _cfg.items() if v is not None}
+        if self.profile is not None or self._profile_auto:
+            _cfg["profile"] = "auto" if self._profile_auto else self.profile.name
+        if self._not_applicable_gates:
+            _cfg["not_applicable_gates"] = sorted(self._not_applicable_gates)
         if _cfg:
             man["evaluator_config"] = _cfg
             man["evaluator_config_hash"] = hashlib.sha1(  # noqa: S324
@@ -3528,6 +3580,20 @@ class PerformanceMonitor:
                 )
                 if harness_groups:
                     extra_metrics = {"harness_groups": harness_groups}
+                else:
+                    # v1.2: an empty result used to leave no trace at all ("missing gates"
+                    # with no cause) — record why.
+                    logger.warning(
+                        "harness_groups aggregation returned nothing for %d task(s) — Gate A-G "
+                        "scores are missing from this report", len(self.tcr_tracker.tasks),
+                    )
+                    extra_metrics = {
+                        "harness_groups_error": {
+                            "type": "empty",
+                            "message": "aggregation returned no Gate groups",
+                            "task_count": len(self.tcr_tracker.tasks),
+                        }
+                    }
             except Exception as _hg_exc:
                 # v1.1.3: was a debug line only — the report then silently had no Gate
                 # scores at all and consumers saw "missing gates" with no cause. Log it at
@@ -3581,6 +3647,30 @@ class PerformanceMonitor:
         )
 
         return report
+
+    def set_gate_not_applicable(self, gate_id: str, reason: str) -> None:
+        """Declare that a Gate does not apply to this monitor's runs (v1.2).
+
+        The Gate is still computed (its details stay in the report) but its score is dropped
+        and ``measurement.state`` becomes ``"not_applicable"`` with ``reason`` — so it is not
+        counted in ``overall``, ``overall.coverage`` or a strict ``evaluate_gate_scores()``.
+        Use it when a Gate's signal cannot exist for this kind of run, e.g. latency SLA
+        (Gates C/D) for a long multi-call pipeline stage, or Gate G for a code-only output.
+
+        Args:
+            gate_id: A built-in Gate ("A"-"G") or a registered custom Gate id.
+            reason: Why the Gate does not apply (English; shown in reports).
+
+        Raises:
+            ValueError: ``reason`` is empty.
+
+        Example::
+
+            monitor.set_gate_not_applicable("D", "multi-call pipeline stage — no single-call SLA")
+        """
+        if not str(reason or "").strip():
+            raise ValueError("set_gate_not_applicable: reason must not be empty")
+        self._not_applicable_gates[str(gate_id)] = str(reason).strip()
 
     def register_gate(self, gate_id: str, compute_fn: Callable[[list, int], dict]) -> None:
         """내장 A-G 외에 독립적인 서드파티 Gate를 등록한다(Phase 2 — 구조적 확장성).
@@ -3741,21 +3831,39 @@ class PerformanceMonitor:
 
         # ── A 그룹: 목표 달성 (TCR + instruction_adherence + goal_alignment + plan_coherence) ──
         # SPEC-000: gates/gate_a_goal/aggregate.py로 이관 — 로직 동일.
+        # v1.2: each Gate is computed in isolation — one Gate raising used to drop every Gate
+        # from the report (the whole aggregation shared one try/except in generate_report()).
+        # A failing Gate now becomes measurement.state "error" with the exception, and the
+        # Gates that read its intermediate values get None for them.
+        from agent_evaluator.gates.base import error_group as _error_group
+
+        def _isolated(gate_id: str, gate_name: str, fn: Callable[[], Any]) -> Any:
+            try:
+                return fn()
+            except Exception as _gate_exc:  # noqa: BLE001 — isolate one Gate's failure
+                logger.warning(
+                    "Gate %s computation failed — the other Gates are still scored: %s: %s",
+                    gate_id, type(_gate_exc).__name__, _gate_exc, exc_info=True,
+                )
+                return _error_group(gate_name, _gate_exc)
+
         _a_shared = _resolve_shared("a", "_running_gate_a_agg")
-        _a_group = gate_a_aggregate.compute(
+        _a_group = _isolated("A", "Goal Achievement", lambda: gate_a_aggregate.compute(
             tasks, _tcr_tracker_for_gates, self.accuracy_evaluator, self.quality_evaluator,
             self._gate_a_tcr_weight, self._min_samples_default, shared_running=_a_shared,
-        )
+            tcr_mode=self.gate_a_tcr_mode,
+        ))
 
         # ── B 그룹: 행동 무결성 (loop, state_consistency, deadlock, scope, tool_parameter_safety, context_window) ──
         # SPEC-000: gates/gate_b_behavioral/aggregate.py로 이관 — 로직 동일.
         # avg_goal_alignment/avg_plan_coherence는 Gate A(_a_group["details"])에서 진단용으로 재참조.
         _b_shared = _resolve_shared("b", "_running_gate_b_agg")
-        _b_group = gate_b_aggregate.compute(
+        _a_details = _a_group.get("details") or {}
+        _b_group = _isolated("B", "Behavioral Integrity", lambda: gate_b_aggregate.compute(
             tasks, self._gate_b_loop_weight, self._min_samples_default,
-            _a_group["details"]["avg_goal_alignment"], _a_group["details"]["avg_plan_coherence"],
+            _a_details.get("avg_goal_alignment"), _a_details.get("avg_plan_coherence"),
             shared_running=_b_shared,
-        )
+        ))
 
         # ── C 그룹: 신뢰성 (TCR + SLA breach) ──
         # SPEC-000: gates/gate_c_reliability/aggregate.py로 이관 — 로직 동일.
@@ -3768,15 +3876,31 @@ class PerformanceMonitor:
         # 결정에 따라 — 이전엔 "full" 모드만 이 근사 없이 정확했다).
         _c_shared = _resolve_shared("c", "_running_gate_c_agg")
         _c_retry_shared = _resolve_shared("c_retry", "_running_gate_c_retry_agg")
-        _sla_shared = gate_c_aggregate.compute_sla_shared_data(tasks, shared_running=_c_shared)
-        _c_group, _c_shared_raw = gate_c_aggregate.compute(
-            tasks, self.hallucination_detector, _tcr_tracker_for_gates,
-            self._gate_c_tcr_weight, self._min_samples_default, _sla_shared,
-            shared_running=_c_shared, retry_consistency_shared=_c_retry_shared,
-        )
+        try:
+            _sla_shared: dict[str, Any] | None = gate_c_aggregate.compute_sla_shared_data(
+                tasks, shared_running=_c_shared,
+            )
+            _sla_exc: Exception | None = None
+        except Exception as _e:  # noqa: BLE001 — SLA data feeds Gates C and D only
+            _sla_shared, _sla_exc = None, _e
+
+        def _compute_c() -> Any:
+            if _sla_exc is not None:
+                raise _sla_exc
+            return gate_c_aggregate.compute(
+                tasks, self.hallucination_detector, _tcr_tracker_for_gates,
+                self._gate_c_tcr_weight, self._min_samples_default, _sla_shared,
+                shared_running=_c_shared, retry_consistency_shared=_c_retry_shared,
+            )
+
+        _c_result = _isolated("C", "Reliability", _compute_c)
+        if isinstance(_c_result, tuple):
+            _c_group, _c_shared_raw = _c_result
+        else:  # error group
+            _c_group, _c_shared_raw = _c_result, {}
         # hall_rate/avg_llm_faithfulness: Gate G(미이관) 섹션이 반올림 없는 원본값을 재사용
-        hall_rate = _c_shared_raw["hall_rate"]
-        _avg_llm_faithfulness = _c_shared_raw["avg_llm_faithfulness"]
+        hall_rate = _c_shared_raw.get("hall_rate")
+        _avg_llm_faithfulness = _c_shared_raw.get("avg_llm_faithfulness")
 
         # ── D 그룹: 성능 효율 (latency + efficiency) ──
         # SPEC-000: gates/gate_d_performance/aggregate.py로 이관 — 로직 동일.
@@ -3788,20 +3912,28 @@ class PerformanceMonitor:
         # 근사를 쓴다(호환성보다 단일 패스 우선). p95 latency는 latency_tracker가 애초부터
         # 무제한이라 미변경. sla_p95_ms_avg는 sla_results 재순회 없이 임계값 평균을 준다.
         _d_shared = _resolve_shared("d", "_running_gate_d_agg")
-        _d_group = gate_d_aggregate.compute(
-            tasks, self.latency_tracker, ttft_variability_config, cost_predictability_config,
-            self._min_samples_default, _sla_shared["sla_results"], _sla_shared["sla_window_penalty"],
-            _sla_shared["sla_budget_penalty"], _sla_shared["sla_warning"],
-            shared_running=_d_shared, sla_p95_ms_avg=_sla_shared["sla_p95_ms_avg"],
-        )
+
+        def _compute_d() -> Any:
+            if _sla_exc is not None or _sla_shared is None:
+                raise _sla_exc or RuntimeError("SLA shared data unavailable")
+            return gate_d_aggregate.compute(
+                tasks, self.latency_tracker, ttft_variability_config, cost_predictability_config,
+                self._min_samples_default, _sla_shared["sla_results"],
+                _sla_shared["sla_window_penalty"], _sla_shared["sla_budget_penalty"],
+                _sla_shared["sla_warning"], shared_running=_d_shared,
+                sla_p95_ms_avg=_sla_shared["sla_p95_ms_avg"],
+                sla_latency_exempt=bool(_sla_shared.get("sla_latency_exempt")),
+            )
+
+        _d_group = _isolated("D", "Performance Contract", _compute_d)
 
         # ── E 그룹: 보안 (threat_count + CVSS 가중치) ──
         # SPEC-000: gates/gate_e_security/aggregate.py로 이관 — 로직 동일.
         _e_shared = _resolve_shared("e", "_running_gate_e_agg")
-        _e_group = gate_e_aggregate.compute(
+        _e_group = _isolated("E", "Security Boundary", lambda: gate_e_aggregate.compute(
             tasks, self.enable_security_metrics, self._min_samples_default,
             shared_running=_e_shared,
-        )
+        ))
 
         # ── G 그룹: 관측 가능성 (tool coverage + hallucination + observability) ──
         # SPEC-000: gates/gate_g_observability/aggregate.py로 이관 — 로직 동일.
@@ -3811,20 +3943,20 @@ class PerformanceMonitor:
         # (실제는 self.tool_analyzer) — SPEC-000 이관 전에도 항상 AttributeError가 지역 try/except에
         # 삼켜져 tool_coverage가 한 번도 계산되지 않고 항상 None이었다. 여기서 실제 속성으로 수정한다.
         _g_shared = _resolve_shared("g", "_running_gate_g_agg")
-        _g_group = gate_g_aggregate.compute(
+        _g_group = _isolated("G", "Observability", lambda: gate_g_aggregate.compute(
             tasks, self.tool_analyzer, self._min_samples_default,
             hall_rate, _avg_llm_faithfulness, shared_running=_g_shared,
-        )
+        ))
 
         # ── F 그룹: 멀티에이전트 조율 ──
         # SPEC-000 Commit 1: gates/gate_f_multiagent/aggregate.py로 이관 — 로직 동일,
         # 4개 task 기반 지표만 단일 패스로 병합(REQ-2 일부 흡수, 트래커 기반
         # coordination/tool_selection은 이 스코프 밖, 미변경).
         _f_shared = _resolve_shared("f", "_running_gate_f_agg")
-        _f_group = gate_f_aggregate.compute(
+        _f_group = _isolated("F", "Multi-Agent Coordination", lambda: gate_f_aggregate.compute(
             tasks, self.agent_coordination_tracker, self.tool_selection_tracker,
             self._min_samples_default, shared_running=_f_shared,
-        )
+        ))
 
         # ── 그룹별 결과 모음 ── (각 group의 "score"는 해당 aggregate.py가 이미 반올림한 값)
         groups: dict[str, Any] = {
@@ -3859,7 +3991,27 @@ class PerformanceMonitor:
         # 의미가 다르다(구조적 투자 검토 참고). assemble_overall()이 groups에 실제로
         # 들어있는 Gate를 그대로 순회하므로, 새 Gate가 register_gate()로 추가돼도
         # 이 계산을 따로 고칠 필요가 없다.
+        # v1.2: Gates the caller declared not applicable (set_gate_not_applicable) — the score
+        # is dropped, the computed details are kept for diagnosis.
+        _profile_used = self.profile
+        _na_gates = dict(self._not_applicable_gates)
+        if self._profile_auto:
+            from agent_evaluator.profiles import detect_profile as _detect_profile
+
+            _profile_used = _detect_profile(tasks)
+            for _gid, _why in _profile_used.not_applicable_gates.items():
+                _na_gates.setdefault(_gid, f"profile {_profile_used.name} (auto): {_why}")
+        if _na_gates:
+            from agent_evaluator.gates.base import not_applicable_group as _na_group
+
+            for _gid, _why in _na_gates.items():
+                _cur = groups.get(_gid)
+                if isinstance(_cur, dict):
+                    groups[_gid] = _na_group(_cur.get("name") or _gid, _why, _cur.get("details"))
+
         groups["overall"] = assemble_overall(groups)
+        if _profile_used is not None:
+            groups["overall"]["profile"] = {"name": _profile_used.name, "auto": self._profile_auto}
         return groups
 
     def get_live_stats(

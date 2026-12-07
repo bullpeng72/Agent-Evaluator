@@ -42,6 +42,7 @@ class TestG:
         assert result == {
             "name": "Test Gate", "score": 0.8, "status": "pass", "gate": "pass",
             "details": {"foo": 1},
+            "measurement": {"state": "measured", "reason": None},  # v1.2
         }
 
     def test_f_score_none_is_na_not_fail(self):

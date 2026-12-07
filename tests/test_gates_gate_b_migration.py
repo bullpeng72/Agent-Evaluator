@@ -167,7 +167,8 @@ class TestGateBMigrationEquivalence:
             "gate_a_ref__avg_goal_alignment", "gate_a_ref__avg_plan_coherence",
             "avg_state_consistency", "deadlock_count", "deadlock_by_type",
             "avg_deadlock_score", "avg_scope_score", "avg_tool_parameter_safety",
-            "avg_context_window", "insufficient_data_warnings",
+            "avg_context_window", "avg_tool_claim_integrity", "tool_claim_violations",
+            "insufficient_data_warnings",
         }
 
     def test_loop_weight_ignored_warning_when_no_loop_data(self):

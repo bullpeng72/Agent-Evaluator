@@ -173,6 +173,24 @@ class LLMJudgeConfig:
     budget_storage_path: str | None = None
     max_context_chars: int = 4000
     seed: int | None = None
+    # v1.2 — judge transport: a local / self-hosted model or the host's own gateway.
+    #   provider: "anthropic" | "openai" | "ollama" | "openai_compatible" | "custom"
+    #   call_fn(system_prompt, user_message, model) -> text (or {"text", "input_tokens", ...})
+    provider: str | None = None
+    base_url: str | None = None
+    call_fn: Callable[[str, str, str], Any] | None = None
+    request_timeout: float | None = None
+    think: bool | None = False
+
+    def transport(self) -> dict[str, Any]:
+        """The LLMJudge keyword arguments for the transport fields that were set."""
+        out: dict[str, Any] = {
+            k: getattr(self, k) for k in ("provider", "base_url", "call_fn", "request_timeout")
+            if getattr(self, k) is not None
+        }
+        if out:
+            out["think"] = self.think
+        return out
 
 
 # ---------------------------------------------------------------------------
@@ -1040,6 +1058,7 @@ def _build_and_record(  # pyright: ignore[reportGeneralTypeIssues]
     judge_budget_storage_path: str | None = None,  # E5: 예산 누적 파일 경로
     judge_max_context_chars: int = 4000,           # E5: RAG context 잘림 한도
     judge_seed: int | None = None,              # E5: 샘플링 재현성 시드
+    judge_transport: dict[str, Any] | None = None,  # v1.2: provider/base_url/call_fn/...
     security_mode: bool = False,              # E3: 이 호출에서만 security metrics 강제 활성화
     allowed_tools: list[str] | None = None,    # E3: 허용된 도구 목록 임시 주입
     restricted_tools: list[str] | None = None,   # E3: 금지된 도구 목록 임시 주입
@@ -1933,6 +1952,8 @@ def _build_and_record(  # pyright: ignore[reportGeneralTypeIssues]
                             _lj_kwargs["max_context_chars"] = judge_max_context_chars
                             if judge_seed is not None:
                                 _lj_kwargs["seed"] = judge_seed
+                            if judge_transport:
+                                _lj_kwargs.update(judge_transport)
                             _m.llm_judge = _LJCls(**_lj_kwargs)
                             logger.debug("LLM Judge lazy init: model=%s", _m.llm_judge.model)
                             _llm_judge_restored.append((_m, None, True))  # was_lazy=True
@@ -2717,6 +2738,7 @@ def agent_eval(
         _effective_judge_budget_storage_path = llm_judge.budget_storage_path
         _effective_judge_max_context_chars = llm_judge.max_context_chars
         _effective_judge_seed = llm_judge.seed
+        _effective_judge_transport = llm_judge.transport() or None
     else:
         _effective_enable_llm_judge = bool(_preset_vals.get("enable_llm_judge", False))
         _effective_judge_model = _preset_vals.get("judge_model", None)
@@ -2728,6 +2750,7 @@ def agent_eval(
         _effective_judge_budget_storage_path = None
         _effective_judge_max_context_chars = 4000
         _effective_judge_seed = None
+        _effective_judge_transport = None
 
     # v0.8.3+: resolve security config → internal variables for _build_and_record
     if security is not None:
@@ -3014,6 +3037,7 @@ def agent_eval(
                         judge_budget_storage_path=_effective_judge_budget_storage_path,
                         judge_max_context_chars=_effective_judge_max_context_chars,
                         judge_seed=_effective_judge_seed,
+                        judge_transport=_effective_judge_transport,
                         security_mode=_effective_security_mode,
                         allowed_tools=_effective_allowed_tools,
                         restricted_tools=_effective_restricted_tools,
@@ -3246,6 +3270,7 @@ def agent_eval(
                         judge_budget_storage_path=_effective_judge_budget_storage_path,
                         judge_max_context_chars=_effective_judge_max_context_chars,
                         judge_seed=_effective_judge_seed,
+                        judge_transport=_effective_judge_transport,
                         security_mode=_effective_security_mode,
                         allowed_tools=_effective_allowed_tools,
                         restricted_tools=_effective_restricted_tools,
@@ -3381,6 +3406,7 @@ def agent_eval(
                         judge_budget_storage_path=_effective_judge_budget_storage_path,
                         judge_max_context_chars=_effective_judge_max_context_chars,
                         judge_seed=_effective_judge_seed,
+                        judge_transport=_effective_judge_transport,
                         security_mode=_effective_security_mode,
                         allowed_tools=_effective_allowed_tools,
                         restricted_tools=_effective_restricted_tools,
@@ -3506,6 +3532,7 @@ def agent_eval(
                         judge_budget_storage_path=_effective_judge_budget_storage_path,
                         judge_max_context_chars=_effective_judge_max_context_chars,
                         judge_seed=_effective_judge_seed,
+                        judge_transport=_effective_judge_transport,
                         security_mode=_effective_security_mode,
                         allowed_tools=_effective_allowed_tools,
                         restricted_tools=_effective_restricted_tools,
@@ -4462,6 +4489,7 @@ def batch_eval(
     _effective_judge_budget_storage_path = llm_judge.budget_storage_path if llm_judge else None
     _effective_judge_max_context_chars = llm_judge.max_context_chars if llm_judge else 4000
     _effective_judge_seed = llm_judge.seed if llm_judge else None
+    _effective_judge_transport = (llm_judge.transport() or None) if llm_judge else None
     _effective_security_mode = security is not None
     _effective_allowed_tools = security.allowed_tools if security else None
     _effective_restricted_tools = security.restricted_tools if security else None
@@ -4655,6 +4683,7 @@ def batch_eval(
                     judge_budget_storage_path=_effective_judge_budget_storage_path,
                     judge_max_context_chars=_effective_judge_max_context_chars,
                     judge_seed=_effective_judge_seed,
+                    judge_transport=_effective_judge_transport,
                     security_mode=_effective_security_mode,
                     allowed_tools=_effective_allowed_tools,
                     restricted_tools=_effective_restricted_tools,

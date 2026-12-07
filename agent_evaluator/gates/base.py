@@ -15,6 +15,20 @@ from typing import Any
 # 지표(A/B/C-비SLA/E/F/G)에 적용된다. Gate D의 TTFT/Cost는 기존 Config 필드(기본 5)를 그대로 쓴다.
 _DEFAULT_MIN_SAMPLES: int = 3
 
+# v1.2 scoring — every Gate result carries a measurement state so a consumer can tell
+# "does not apply to this run" from "nothing was recorded" from "the computation failed".
+# Until v1.1.3 all three collapsed into score=None with no reason.
+#   measured        — the Gate has a score
+#   not_applicable  — the Gate does not apply (declared by the caller, or by the Gate
+#                     itself, e.g. Gate F with fewer than two agents)
+#   no_data         — the Gate applies but none of its inputs were recorded
+#   error           — the Gate's computation raised; the other Gates are still scored
+MEASUREMENT_STATES = ("measured", "not_applicable", "no_data", "error")
+# Bumped whenever a default changes how scores are computed, so reports scored by different
+# rules are not compared as if they were the same (v1.2: verified-outcome TCR in Gate A,
+# non-answer detection in the quality evaluator, per-Gate isolation).
+SCORING_VERSION = "1.2"
+
 
 def _min_sample_warning(metric_name: str, count: int, min_samples: int, unit: str = "samples") -> str | None:
     """count가 1개 이상이지만 min_samples 미만이면 표준 포맷 경고 문자열을 반환한다.
@@ -107,12 +121,27 @@ def assemble_overall(groups: dict[str, Any]) -> dict[str, Any]:
     _scored_ids = [gid for gid, s in _id_scores if s is not None]
     _scored = [s for _, s in _id_scores if s is not None]
     _overall_score = round(float(sum(_scored) / len(_scored)), 4) if _scored else 0.0
+    # v1.2: coverage — how many of the Gates that apply to this run actually produced a
+    # score, and why the rest did not (not_applicable Gates are not counted as missing).
+    _states = {gid: measurement_of(g) for gid, g in groups.items() if isinstance(g, dict)}
+    _by_state: dict[str, list[str]] = {s: [] for s in MEASUREMENT_STATES}
+    for gid, m in _states.items():
+        _by_state[m["state"]].append(gid)
+    _applicable = len(_states) - len(_by_state["not_applicable"])
     return {
         "score": _overall_score,
         "status": _status(_overall_score),
         "gate": _status(_overall_score),
         "scored_groups": len(_scored),
         "scored_group_ids": _scored_ids,
+        "coverage": {
+            "measured": len(_by_state["measured"]),
+            "applicable": _applicable,
+            "ratio": round(len(_by_state["measured"]) / _applicable, 4) if _applicable else 0.0,
+            "by_state": {s: ids for s, ids in _by_state.items() if ids},
+            "reasons": {gid: m["reason"] for gid, m in _states.items() if m["reason"]},
+        },
+        "scoring_version": SCORING_VERSION,
     }
 
 
@@ -211,10 +240,16 @@ def evaluate_gate_scores(
         status = gate_data.get("status", "n/a")
 
         if score is None:
-            _not_measured_passed = not (strict_required and _explicit_gate_ids)
+            _m = measurement_of(gate_data)
+            # v1.2: a Gate that does not apply passes even when it was required explicitly —
+            # strict mode is about Gates that *should* have a score (no_data / error).
+            _not_measured_passed = (
+                _m["state"] == "not_applicable" or not (strict_required and _explicit_gate_ids)
+            )
             results[gate_id] = {
                 "score": None, "status": "n/a",
                 "passed": _not_measured_passed, "not_measured": True,
+                "state": _m["state"], "reason": _m["reason"],
             }
             continue
 
@@ -238,6 +273,73 @@ def _g(
     details: dict[str, Any],
     f_score: bool = False,
 ) -> dict[str, Any]:
-    """그룹 딕셔너리 생성 헬퍼 — status와 gate 키를 동시에 출력."""
+    """그룹 딕셔너리 생성 헬퍼 — status와 gate 키를 동시에 출력.
+
+    v1.2: also sets ``measurement`` = ``{"state", "reason"}`` — ``"measured"`` when there is a
+    score, otherwise ``"no_data"``. Gates that know a more specific state override it
+    (:func:`not_applicable_group`, :func:`error_group`).
+    """
     _st = (_status(score) if not f_score else (_status(score) if score is not None else "n/a"))
-    return {"name": name, "score": score, "status": _st, "gate": _st, "details": details}
+    _state = "measured" if score is not None else "no_data"
+    return {
+        "name": name, "score": score, "status": _st, "gate": _st, "details": details,
+        "measurement": {"state": _state, "reason": None},
+    }
+
+
+def measurement_of(group: dict[str, Any]) -> dict[str, Any]:
+    """The ``{"state", "reason"}`` of a Gate group — also for groups built before v1.2.
+
+    Args:
+        group: A Gate group dict (``_g()`` shape).
+
+    Returns:
+        ``{"state": one of MEASUREMENT_STATES, "reason": str | None}``.
+    """
+    m = group.get("measurement") if isinstance(group, dict) else None
+    if isinstance(m, dict) and m.get("state") in MEASUREMENT_STATES:
+        return {"state": m["state"], "reason": m.get("reason")}
+    if not isinstance(group, dict) or group.get("score") is None:
+        details = (group.get("details") or {}) if isinstance(group, dict) else {}
+        reason = details.get("not_measured_reason")
+        return {"state": "not_applicable" if reason else "no_data", "reason": reason}
+    return {"state": "measured", "reason": None}
+
+
+def not_applicable_group(
+    name: str, reason: str, details: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """A Gate group that does not apply to this run (no score, not counted in ``overall``).
+
+    Args:
+        name: Gate display name.
+        reason: Why the Gate does not apply (English, shown in reports).
+        details: Optional details kept from the Gate's own computation.
+
+    Returns:
+        A ``_g()``-shaped dict with ``measurement.state == "not_applicable"``.
+
+    Example:
+        >>> not_applicable_group("Observability", "no prose to explain")["measurement"]
+        {'state': 'not_applicable', 'reason': 'no prose to explain'}
+    """
+    group = _g(None, name, dict(details or {}))  # the reason lives in measurement
+    group["measurement"] = {"state": "not_applicable", "reason": reason}
+    return group
+
+
+def error_group(name: str, exc: BaseException) -> dict[str, Any]:
+    """A Gate group whose computation raised — isolated so the other Gates still score.
+
+    Args:
+        name: Gate display name.
+        exc: The exception raised while computing the Gate.
+
+    Returns:
+        A ``_g()``-shaped dict with ``measurement.state == "error"`` and the error type and
+        message (first 500 characters) in ``details["error"]``.
+    """
+    reason = f"{type(exc).__name__}: {str(exc)[:500]}"
+    group = _g(None, name, {"error": {"type": type(exc).__name__, "message": str(exc)[:500]}})
+    group["measurement"] = {"state": "error", "reason": reason}
+    return group

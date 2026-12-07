@@ -34,6 +34,7 @@ def compute(
     sla_warning: str | None,
     shared_running: dict[str, Any] | None = None,
     sla_p95_ms_avg: float | None = None,
+    sla_latency_exempt: bool = False,
 ) -> dict[str, Any]:
     """Gate D(Performance Contract) 그룹 딕셔너리를 계산한다.
 
@@ -384,7 +385,8 @@ def compute(
         _d_insufficient.append(sla_warning)
 
     _perf_vals: list[float] = []
-    if _p95 > 0:
+    # v1.2: sla_latency_exempt — every SLA was sla_class="none"; latency is not part of D.
+    if _p95 > 0 and not sla_latency_exempt:
         # SLAConfig.p95_ms 전체 평균을 임계값으로 사용 (태스크별 설정 혼재 시 last-task-wins 방지)
         # 없으면 기본 10s 기준
         _p95_threshold_s = 10.0

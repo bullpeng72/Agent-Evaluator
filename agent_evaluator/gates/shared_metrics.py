@@ -675,6 +675,8 @@ class GateCSharedAgg:
             "sla_window_penalty": _sla_window_penalty,
             "sla_budget_penalty": _sla_budget_penalty,
             "sla_p95_ms_avg": self.sla_p95_ms.average(),
+            # v1.2: every SLA said "latency not checked" (sla_class="none")
+            "sla_latency_exempt": _sla_n > 0 and self.sla_p95_ms.count == 0,
         }
 
 

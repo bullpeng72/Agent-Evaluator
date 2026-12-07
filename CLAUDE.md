@@ -9,7 +9,7 @@
 
 **25 Native Trackers + 33 Harness Config = 58 metrics** across 3 layers (Foundation / Agentic / Hybrid).
 
-- **Version:** 1.1.3 | **Python:** 3.8+ | **License:** MIT | **Author:** Sungwoo Kim
+- **Version:** 1.2.0 | **Python:** 3.8+ | **License:** MIT | **Author:** Sungwoo Kim
 
 ---
 
@@ -493,6 +493,19 @@ For the field-by-field description of every key, the `_build_*` render surfaces,
 
 > **Gate A weighting**: `_a_score = gate_a_tcr_weight × _a_vals[0] + (1 − gate_a_tcr_weight) × mean(the rest)`.
 > Default `gate_a_tcr_weight=0.4` — adjustable via `PerformanceMonitor(gate_a_tcr_weight=...)`.
+> **v1.2 — verified TCR** (`gate_a_tcr_mode="verified"`, default): `_a_vals[0]` counts only tasks whose outcome was
+> checked (`has_outcome_signal()` — `success=False`, ground truth, LLM judge, `expected_elements`, `extra["outcome_verified"]`).
+> No verified task → the TCR component is left out and `_a_score = mean(the rest)`. `"legacy"` = the v1.1.x rule.
+> **v1.2 — measurement states**: every group has `measurement = {state, reason}` (`measured` / `not_applicable` / `no_data` /
+> `error`); each Gate is computed in isolation (one raising → that Gate is `error`, the rest still score);
+> `overall.coverage` + `overall.scoring_version`. Declare a Gate that cannot apply with `set_gate_not_applicable()`.
+> **v1.2 — precision & flexibility**: Gate G explainability is graded over prose only (`ExplainabilityConfig(graded=True,
+> reasoning_density, min_prose_ratio, use_language_packs, llm_blend_weight)`; mostly-code output → `not_applicable`;
+> a judge `explainability` criterion is blended via `explainability_value()`). Gate B adds `avg_tool_claim_integrity`
+> (`eval_tool_claims()`, opt-in per task via `extra["available_tools"]`). `SLAConfig(sla_class=...)` sets latency
+> targets (`"none"` → latency left out of C/D). Word lists live in `language_packs.py`; profiles in `profiles.py`
+> (`overall.profile`); Gate-verdict-vs-human calibration in `gate_calibration.py`. The judge runs on Ollama /
+> OpenAI-compatible servers / a host `call_fn` (`LLMJudge(provider=..., base_url=..., call_fn=...)`).
 > **Gate B weighting**: if `gate_b_loop_weight > 0.0`, the loop score is weighted; if `0.0` (default), it is a plain mean of the available metrics.
 > Default `gate_b_loop_weight=0.0` — adjustable via `PerformanceMonitor(gate_b_loop_weight=...)`.
 > **Gate C weighting**: `_rel_score = gate_c_tcr_weight × _rel_vals[0] + (1 − gate_c_tcr_weight) × mean(the rest)`.
@@ -690,6 +703,9 @@ enable_anomaly_detection, anomaly_baseline_window, anomaly_detection_window
 auto_save, auto_save_interval, auto_save_filename
 enable_otel_child_spans, ttft_variability_config, cost_predictability_config
 gate_a_tcr_weight, gate_c_tcr_weight, gate_b_loop_weight
+gate_a_tcr_mode, not_applicable_gates          # v1.2
+judge_provider, judge_base_url, judge_call_fn, judge_request_timeout, judge_think   # v1.2
+profile                                         # v1.2 — name / EvalProfile / "auto"
 min_samples_default
 prompt_version, agent_version, iteration_note, prompt_text, prompt_source_path, config_snapshot, model_params, dataset_ref
 retention_mode, window_size
@@ -783,7 +799,7 @@ fault_injection (SPEC-043 REQ-5 — FaultInjectionConfig; sync/async wrappers on
 
 ## Testing
 
-**190 files, 5,627+ test functions** in `tests/`.
+**193 files, 5,671+ test functions** in `tests/`.
 
 ```bash
 pytest  # configured in pyproject.toml (testpaths, cov)

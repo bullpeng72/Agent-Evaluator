@@ -109,6 +109,41 @@ _KEYWORD_STOPWORDS = frozenset({
 })
 _REPETITION_MIN_SENTENCES = 6
 
+# v1.2 — a "non-answer": the response asks for information or a choice instead of doing the
+# task (measured in the field: asked for EARS requirements, an agent replied only with six
+# clarifying questions and options A/B, and still scored relevance/completeness ≈ 1.0 because
+# it repeated the request's key words). Cue phrases come from the language packs.
+def _non_answer_cues() -> tuple[str, ...]:
+    """Every registered language pack's non-answer cues (see ``agent_evaluator.language_packs``)."""
+    from agent_evaluator.language_packs import all_words
+
+    return all_words("non_answer_cues")
+# Share of the response's text (characters) spent asking — questions and cue sentences.
+# Measured by length, not by count, so an FAQ whose short "Q: …?" headings are followed by
+# long answers is not a non-answer.
+_NON_ANSWER_MIN_SHARE = 0.4
+_RE_UNIT_SPLIT = re.compile(r"\n+|(?<=[.!?。？])\s+")
+# "the source text / input is needed" — states what is missing instead of doing the work
+_RE_NEEDS_INPUT = re.compile(
+    r"(정보|자료|전문|원본|입력|텍스트|내용|데이터)[^.\n]{0,30}(필요합니다|필요해요|있어야 합니다)"
+    r"|\bneed (the|your|more|additional)\b|\brequires? (the|your) (input|text|data|details)\b",
+    re.IGNORECASE,
+)
+# A line that introduces a list of what the user must supply; the list items under it ask too.
+_RE_ASK_LIST_HEAD = re.compile(
+    r"(필요한|필수) ?(정보|항목|자료)|알려 ?주실 (내용|항목)"
+    r"|required (information|details)|information needed",
+    re.IGNORECASE,
+)
+_RE_LIST_ITEM = re.compile(r"^\s*(?:[-*•]|\d+[.)]|\*\*)")
+# An "open questions" section after a delivered answer is part of the answer, not a request
+# to do the work later (e.g. a requirements table followed by "## 확인 필요" questions).
+_RE_OPEN_QUESTIONS_HEAD = re.compile(
+    r"^#+\s*(확인 ?필요|확인할 (점|사항)|추가 확인|열린 질문|미해결|가정|전제"
+    r"|open questions?|questions to confirm|assumptions?)",
+    re.IGNORECASE,
+)
+
 
 def scoring_text(response: str) -> str:
     """Text a response should be *scored* on — visible text for an HTML document.
@@ -193,6 +228,66 @@ def is_repetition_loop(text: str) -> bool:
         return False
     most = max(sentences.count(s) for s in set(sentences))
     return most / len(sentences) >= 0.5
+
+def is_non_answer(text: str) -> bool:
+    """True when a response asks for information or a choice instead of doing the task.
+
+    A response is a non-answer when it contains a deferral / clarification cue (e.g. "please
+    provide", "알려주시면") and half or more of its text is questions and cue sentences.
+
+    Args:
+        text: The response text (HTML documents are scored on their visible text).
+
+    Returns:
+        True for a clarification-only / deferral-only response.
+
+    Example:
+        >>> is_non_answer("Could you provide the budget? Which option do you prefer?")
+        True
+        >>> is_non_answer("Q3 revenue was 120 (target 100). Let me know which chart you want.")
+        False
+    """
+    body = scoring_text(text or "")
+    lower = body.lower()
+    cues = _non_answer_cues()
+    if not any(cue in lower for cue in cues):
+        return False
+    units = [u.strip() for u in _RE_UNIT_SPLIT.split(body) if u.strip()]
+    # ignore separators and bare markup ("---", "###") — they carry no content either way
+    units = [u for u in units if len(re.sub(r"[\W_]+", "", u)) >= 4]
+    total = sum(len(u) for u in units)
+    if not total:
+        return False
+    flags: list[bool] = []
+    in_ask_list = False
+    in_open_questions = False
+    for u in units:
+        if u.startswith("#"):
+            in_ask_list = False  # a heading closes a requested-information list
+            in_open_questions = bool(_RE_OPEN_QUESTIONS_HEAD.match(u))
+        if in_open_questions:
+            flags.append(False)  # open questions after a delivered answer count as answer text
+            continue
+        is_ask = (
+            "?" in u or "？" in u
+            or any(cue in u.lower() for cue in cues)
+            or bool(_RE_NEEDS_INPUT.search(u))
+            or (in_ask_list and bool(_RE_LIST_ITEM.match(u)))
+        )
+        if _RE_ASK_LIST_HEAD.search(u):
+            in_ask_list, is_ask = True, True
+        elif in_ask_list and not _RE_LIST_ITEM.match(u) and not is_ask:
+            in_ask_list = False
+        flags.append(is_ask)
+    # A closing offer after delivered content ("Let me know which chart you want.") is not a
+    # request to do the work later — drop a final cue sentence without a question mark.
+    last = units[-1]
+    delivered_before = not all(flags[:-1])  # some earlier text is not asking
+    if len(flags) > 1 and flags[-1] and delivered_before and "?" not in last and "？" not in last:
+        flags[-1] = False
+    asking = sum(len(u) for u, f in zip(units, flags) if f)
+    return asking / total >= _NON_ANSWER_MIN_SHARE
+
 
 # Code normalization (for _normalized_code_comparison)
 _RE_CODE_SINGLE_COMMENT = re.compile(r'#.*?$', re.MULTILINE)
@@ -1184,6 +1279,7 @@ class ResponseQualityEvaluator(BaseTracker):
         dimensions: dict[str, float] | None = None,
         format_bonus: bool = False,
         keyword_completeness: bool = True,
+        non_answer_detection: bool = True,
     ):
         """
         Args:
@@ -1196,6 +1292,9 @@ class ResponseQualityEvaluator(BaseTracker):
             keyword_completeness: When True (default since v1.1.3) and no expected
                 elements are given, completeness is the share of the request's key words
                 found in the response. False restores the length heuristic (words / 150).
+            non_answer_detection: When True (default since v1.2) a response that only asks
+                for information or a choice (:func:`is_non_answer`) gets completeness 0 and
+                ``non_answer: True`` in the evaluation.
 
         Raises:
             ValidationError: If provided weights do not sum to 1.0.
@@ -1218,6 +1317,7 @@ class ResponseQualityEvaluator(BaseTracker):
             self.dimensions = dict(self.DEFAULT_DIMENSIONS)
         self.format_bonus = format_bonus
         self.keyword_completeness = keyword_completeness
+        self.non_answer_detection = non_answer_detection
         self._evaluations: list[dict[str, Any]] = []
         self._task_ids: set[str] = set()
 
@@ -1267,6 +1367,8 @@ class ResponseQualityEvaluator(BaseTracker):
         # for callers) and flag degenerate output (empty / one sentence repeated).
         response = scoring_text(response)
         degenerate = not response.strip() or is_repetition_loop(response)
+        # v1.2: a response that only asks for information / a choice did not do the task.
+        non_answer = bool(self.non_answer_detection and not degenerate and is_non_answer(response))
 
         # Pre-compute word_count once — reused for completeness, clarity, usefulness
         word_count = len(response.split())
@@ -1307,7 +1409,7 @@ class ResponseQualityEvaluator(BaseTracker):
         else:
             # 검증할 요소가 없으면 응답 길이 기반 휴리스틱 (clarity와 동일 방식)
             completeness = min(word_count / 150, 1.0)
-        if degenerate:
+        if degenerate or non_answer:
             completeness = 0.0
         scores["completeness"] = completeness * _QUALITY_SCORE_MAX
 
@@ -1354,6 +1456,7 @@ class ResponseQualityEvaluator(BaseTracker):
             "total_score": round(total_score, 2),
             "grade": grade,
             "degenerate": degenerate,
+            "non_answer": non_answer,
             "timestamp": datetime.now()
         }
 

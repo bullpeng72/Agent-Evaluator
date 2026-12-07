@@ -17,6 +17,47 @@ from typing import Any
 
 from agent_evaluator.gates.base import _g, _min_sample_warning
 
+# v1.2 — how the TCR component of Gate A is counted.
+#   "verified" (default): only tasks whose outcome was actually checked count — an explicit
+#       failure (success=False: an exception or a guard), a ground truth, an LLM-judge score,
+#       expected elements, or ``extra["outcome_verified"]``. A task that merely returned
+#       without error is not evidence that its goal was achieved; under "legacy" every such
+#       task counted as a success, so the 0.4 TCR weight was granted to any answer at all
+#       (measured: an answer that only asked clarifying questions passed Gate A).
+#       With no verified task the TCR component is left out and Gate A is the mean of its
+#       other components.
+#   "legacy": the v1.1.x rule — TCR over every recorded task.
+TCR_MODES = ("verified", "legacy")
+
+
+def has_outcome_signal(task: Any) -> bool:
+    """True when a task's outcome was actually checked (counts toward verified TCR).
+
+    Args:
+        task: A ``TaskResult``.
+
+    Returns:
+        ``extra["outcome_verified"]`` when the caller set it; otherwise True for an explicit
+        failure (``success=False``) or when a ground truth, an LLM-judge score or expected
+        elements were recorded.
+
+    Example:
+        >>> from agent_evaluator.helpers.taskresult_helpers import create_taskresult
+        >>> has_outcome_signal(create_taskresult(task_id="t", response="ok"))
+        False
+    """
+    extra = getattr(task, "extra", None) or {}
+    if extra.get("outcome_verified") is not None:
+        return bool(extra.get("outcome_verified"))
+    if not getattr(task, "success", True):
+        return True
+    return bool(
+        getattr(task, "ground_truth", None)
+        or getattr(task, "llm_judge", None)
+        or extra.get("llm_judge")
+        or extra.get("expected_elements")
+    )
+
 
 def compute(
     tasks: list,
@@ -26,6 +67,7 @@ def compute(
     gate_a_tcr_weight: float,
     min_samples_default: int,
     shared_running: dict[str, Any] | None = None,
+    tcr_mode: str = "verified",
 ) -> dict[str, Any]:
     """Gate A(Goal Achievement) 그룹 딕셔너리를 계산한다.
 
@@ -44,6 +86,7 @@ def compute(
             accuracy_evaluator/quality_evaluator 기반 부분은 이 스펙 범위 밖(기존
             _RunningTCRView 및 별도 무제한 트래커 그대로). ``None``(기본값, "full"
             모드)이면 기존과 100% 동일하게 `tasks`에서 매번 재계산한다.
+        tcr_mode: ``"verified"`` (default) or ``"legacy"`` — see :data:`TCR_MODES`.
 
     Returns:
         {name, score, status, gate, details} — monitor.py의 groups["A"]와 동일한 형태.
@@ -56,6 +99,13 @@ def compute(
         tcr_pct_a = float(_tcr_stats_a.get("tcr", 0.0))
     except Exception:
         pass
+    if tcr_mode not in TCR_MODES:
+        raise ValueError(f"tcr_mode must be one of {TCR_MODES}, got {tcr_mode!r}")
+    # v1.2: verified TCR — only tasks whose outcome was checked (see has_outcome_signal).
+    _verified = [t for t in tasks if has_outcome_signal(t)]
+    verified_tcr_pct: float | None = (
+        100.0 * sum(1 for t in _verified if t.success) / len(_verified) if _verified else None
+    )
 
     if shared_running is not None:
         avg_ifr = shared_running["ifr_avg"]
@@ -182,7 +232,14 @@ def compute(
         if _w:
             _a_insufficient.append(_w)
 
-    _a_vals: list[float] = [min(1.0, max(0.0, tcr_pct_a / 100.0))]
+    if tcr_mode == "legacy":
+        _tcr_source: float | None = tcr_pct_a
+    else:
+        _tcr_source = verified_tcr_pct
+    # _a_vals[0] is the TCR component; None = no verified outcome (left out of the score).
+    _a_vals: list[float | None] = [
+        min(1.0, max(0.0, _tcr_source / 100.0)) if _tcr_source is not None else None
+    ]
     if avg_ifr is not None:
         _a_vals.append(avg_ifr)
     if avg_goal_a is not None:
@@ -207,7 +264,10 @@ def compute(
             _acc_scores_a = accuracy_evaluator.get_accuracy_scores()
             _acc_raw = float(_acc_scores_a.get("overall_accuracy", 0.0)) / 100.0
             _avg_accuracy_a = min(1.0, max(0.0, _acc_raw))
-            _a_vals[0] = 0.6 * _a_vals[0] + 0.4 * _avg_accuracy_a
+            _a_vals[0] = (
+                0.6 * _a_vals[0] + 0.4 * _avg_accuracy_a if _a_vals[0] is not None
+                else _avg_accuracy_a  # accuracy is itself a verified outcome signal
+            )
     except Exception:
         pass
 
@@ -230,17 +290,27 @@ def compute(
 
     # TCR은 Gate A 핵심 지표 — gate_a_tcr_weight(기본 0.4)로 Config 지표와 가중 평균
     _tcr_component = _a_vals[0]
-    _config_components = _a_vals[1:]
-    if _config_components:
+    _config_components = [v for v in _a_vals[1:] if v is not None]
+    _a_score: float | None
+    if _tcr_component is None:
+        # v1.2: no verified outcome — Gate A is the mean of its other components only.
+        _a_score = (
+            sum(_config_components) / len(_config_components) if _config_components else None
+        )
+    elif _config_components:
         _config_avg = sum(_config_components) / len(_config_components)
         _a_score = gate_a_tcr_weight * _tcr_component + (1.0 - gate_a_tcr_weight) * _config_avg
     else:
         _a_score = float(_tcr_component)
 
-    _a_s = round(_a_score, 4)
+    _a_s = round(_a_score, 4) if _a_score is not None else None
 
     return _g(_a_s, "Goal Achievement", {
         "tcr_pct": round(tcr_pct_a, 2),
+        "tcr_mode": tcr_mode,
+        "verified_tcr_pct": round(verified_tcr_pct, 2) if verified_tcr_pct is not None else None,
+        "verified_tasks": len(_verified),
+        "tcr_component_used": _tcr_component is not None,
         "avg_accuracy": round(_avg_accuracy_a, 4) if _avg_accuracy_a is not None else None,
         "avg_quality_relevance_completeness": round(_rqe_a, 4) if _rqe_a is not None else None,
         "gate_a_tcr_weight": gate_a_tcr_weight,

@@ -59,6 +59,7 @@ def compute_sla_shared_data(
         _sla_window_penalty = shared_running["sla_window_penalty"]
         _sla_budget_penalty = shared_running["sla_budget_penalty"]
         _sla_p95_ms_avg = shared_running["sla_p95_ms_avg"]
+        _sla_latency_exempt = bool(shared_running.get("sla_latency_exempt", False))
     else:
         _sla_results = [
             t.extra["sla"]
@@ -110,6 +111,9 @@ def compute_sla_shared_data(
         # shared_running 없이는 러닝 평균이 없다 — Gate D가 sla_results에서 직접
         # 계산하도록 None으로 남긴다(기존 동작 그대로, gate_d_aggregate.compute() 참고).
         _sla_p95_ms_avg = None
+        _sla_latency_exempt = bool(_sla_results) and all(
+            (s.get("_config") or {}).get("p95_ms", 0) is None for s in _sla_results
+        )
 
     return {
         "sla_results": _sla_results,
@@ -120,6 +124,7 @@ def compute_sla_shared_data(
         "sla_budget_penalty": _sla_budget_penalty,
         "sla_n": _sla_n,
         "sla_p95_ms_avg": _sla_p95_ms_avg,
+        "sla_latency_exempt": _sla_latency_exempt,
     }
 
 

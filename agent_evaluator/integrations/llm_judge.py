@@ -13,7 +13,9 @@ Evaluates agent responses on up to 7+ dimensions without requiring ground_truth:
                                grounded in the retrieved context — Ragas 대체
   - <custom criteria>  (0–5): [added via judge_criteria] G-Eval 스타일 사용자 기준
 
-Supports Claude (Haiku / Sonnet) and OpenAI (gpt-5-nano / gpt-4o-mini / gpt-4o) models.
+Supports Claude (Haiku / Sonnet) and OpenAI (gpt-5-nano / gpt-4o-mini / gpt-4o) models, and (v1.2)
+local or self-hosted models: Ollama (``provider="ollama"``), any OpenAI-compatible server
+(``provider="openai_compatible"`` + ``base_url``), or a host-supplied transport (``call_fn``).
 Cost is controlled via ``sample_rate`` (fraction of tasks to judge) and
 ``budget_per_day`` (USD hard cap, tracked in-memory per process lifetime).
 
@@ -187,6 +189,36 @@ def _build_system_prompt(
 # 기본 프롬프트 (컨텍스트·커스텀 기준 없음) — register_prompt_to_phoenix 기준값
 _SYSTEM_PROMPT = _build_system_prompt()
 
+# v1.2 — judge providers. "anthropic"/"openai" keep their original code paths; "ollama" talks to
+# Ollama's native /api/chat (reasoning off, JSON output); "openai_compatible" is any server that
+# speaks the OpenAI chat API (vLLM, LM Studio, Ollama's /v1, hosted gateways); "custom" is a
+# host-supplied ``call_fn`` — the host routes the call through its own gateway / queue.
+JUDGE_PROVIDERS = ("anthropic", "openai", "ollama", "openai_compatible", "custom")
+# Providers whose calls cost nothing per token (a local model or the host's own transport).
+_FREE_PROVIDERS = ("ollama", "custom")
+_DEFAULT_OLLAMA_URL = "http://localhost:11434"
+
+
+def _env_provider() -> str | None:
+    """``AGENT_EVALUATOR_JUDGE_PROVIDER`` when it names a local/compatible provider."""
+    p = os.getenv("AGENT_EVALUATOR_JUDGE_PROVIDER", "").lower().strip()
+    return p if p in ("ollama", "openai_compatible") else None
+
+
+def _unsupported_model_message(model: str) -> str:
+    return (
+        f"Unsupported model: {model!r} — for a local or self-hosted model pass "
+        "provider='ollama' / 'openai_compatible' (or set AGENT_EVALUATOR_JUDGE_PROVIDER)"
+    )
+
+
+def _strip_think_block(text: str) -> str:
+    """Drop a reasoning model's ``<think>…</think>`` preamble so the JSON answer can be parsed."""
+    import re as _re
+
+    return _re.sub(r"<think>.*?</think>", "", text or "", flags=_re.DOTALL).strip()
+
+
 def _resolve_default_model() -> str:
     """
     Settings에서 사용 가능한 API 키와 모델명을 읽어 기본 judge 모델을 결정한다.
@@ -198,6 +230,10 @@ def _resolve_default_model() -> str:
 
     ``agent-eval init``으로 설정한 API 키와 AGENT_EVALUATOR_JUDGE_PROVIDER 값이 반영된다.
     """
+    # v1.2: a local / OpenAI-compatible judge names its model explicitly — there is no sensible
+    # default model on someone else's server.
+    if _env_provider():
+        return os.getenv("AGENT_EVALUATOR_JUDGE_MODEL", "").strip()
     try:
         from ..config import get_settings
         s = get_settings()
@@ -345,9 +381,36 @@ class LLMJudge:
         escalation_threshold: float = 2.5,
         max_concurrent_judge_calls: int = 5,
         max_retries: int = 3,
+        provider: str | None = None,
+        base_url: str | None = None,
+        api_key: str | None = None,
+        call_fn: Callable[[str, str, str], Any] | None = None,
+        request_timeout: float | None = None,
+        think: bool | None = False,
     ) -> None:
         if not 0.0 <= sample_rate <= 1.0:
             raise ValueError(f"sample_rate must be in [0, 1]; got {sample_rate}")
+        # v1.2 — provider / transport. ``call_fn(system_prompt, user_message, model)`` returns the
+        # model's raw text, or a dict ``{"text", "input_tokens", "output_tokens", "cost_usd"}``.
+        if provider is not None and provider not in JUDGE_PROVIDERS:
+            raise ValueError(f"provider must be one of {JUDGE_PROVIDERS}, got {provider!r}")
+        if provider == "custom" and call_fn is None:
+            raise ValueError("provider='custom' needs call_fn")
+        self.call_fn = call_fn
+        self.provider: str | None = (
+            "custom" if call_fn is not None else (provider or _env_provider())
+        )
+        if self.provider == "ollama":
+            self.base_url: str | None = (
+                base_url or os.getenv("OLLAMA_BASE_URL") or _DEFAULT_OLLAMA_URL
+            ).rstrip("/")
+        else:
+            self.base_url = (base_url or os.getenv("AGENT_EVALUATOR_JUDGE_BASE_URL") or None)
+        self.api_key = api_key
+        self.request_timeout: float | None = request_timeout
+        # Ollama reasoning ("think") — off by default: scoring needs a short JSON answer, and a
+        # reasoning model's thinking only adds minutes (None = the model's own default).
+        self.think: bool | None = think
 
         # model=None → agent-eval init 설정(OPENAI_MODEL / ANTHROPIC_MODEL)에서 자동 결정
         self.model = model if model is not None else _resolve_default_model()
@@ -373,6 +436,8 @@ class LLMJudge:
         self.seed: int | None = seed
         self._rng = random.Random(seed)
         self._pricing = _MODEL_PRICING.get(self.model, _DEFAULT_PRICING)
+        if self.provider in _FREE_PROVIDERS:
+            self._pricing = {"input": 0.0, "output": 0.0}
 
         # In-memory daily budget tracking (resets on a new calendar day)
         self._budget_day: date | None = None
@@ -861,7 +926,8 @@ class LLMJudge:
         # prompt: {name, description}
         # version: {model_provider, model_name, template, template_type,
         #           template_format, invocation_parameters, description}
-        model_provider = "OPENAI" if self.model.startswith("gpt") else "ANTHROPIC"
+        _prov = self._provider_for(self.model) or "openai"
+        model_provider = "ANTHROPIC" if _prov == "anthropic" else "OPENAI"
         inv_type = "openai" if model_provider == "OPENAI" else "anthropic"
         inv_content: dict[str, Any] = {"temperature": 0.0, "max_tokens": 512}
         payload = json.dumps({
@@ -1002,16 +1068,18 @@ class LLMJudge:
         so that shared state is never mutated during concurrent judge() calls.
         """
         model = _model or self.model
-        model_lower = model.lower()
-        if "claude" in model_lower:
+        provider = self._provider_for(model)
+        if provider == "anthropic":
             return self._call_claude(task_id, question, response, context, _model=model)
-        elif "gpt" in model_lower or "openai" in model_lower:
+        elif provider == "openai":
             return self._call_openai(task_id, question, response, context, _model=model)
+        elif provider is not None:
+            return self._call_generic(task_id, question, response, context, provider, model)
         else:
             return {
                 "task_id": task_id,
                 "skipped": False,
-                "error": f"Unsupported model: {model}",
+                "error": _unsupported_model_message(model),
                 "scores": None,
                 "model": model,
                 "cost_usd": 0.0,
@@ -1028,23 +1096,185 @@ class LLMJudge:
     ) -> dict[str, Any]:
         """SPEC-025 REQ-4: ``_call_judge()``와 동일한 원칙 — provider 이름으로 분기한다."""
         model = _model or self.model
-        model_lower = model.lower()
-        if "claude" in model_lower:
+        provider = self._provider_for(model)
+        if provider == "anthropic":
             return self._call_claude_pairwise(
                 question, response_a, response_b, context, _model=model,
             )
-        elif "gpt" in model_lower or "openai" in model_lower:
+        elif provider == "openai":
             return self._call_openai_pairwise(
                 question, response_a, response_b, context, _model=model,
+            )
+        elif provider is not None:
+            return self._call_generic_pairwise(
+                question, response_a, response_b, context, provider, model,
             )
         else:
             return {
                 "skipped": False,
-                "error": f"Unsupported model: {model}",
+                "error": _unsupported_model_message(model),
                 "winner": None,
                 "model": model,
                 "cost_usd": 0.0,
             }
+
+    # ------------------------------------------------------------------
+    # v1.2 — local / OpenAI-compatible / host-supplied judge transport
+    # ------------------------------------------------------------------
+
+    def _provider_for(self, model: str) -> str | None:
+        """The provider that serves ``model`` — the configured one, else guessed from the name."""
+        if self.provider:
+            return self.provider
+        name = (model or "").lower()
+        if "claude" in name:
+            return "anthropic"
+        if "gpt" in name or "openai" in name:
+            return "openai"
+        return None
+
+    def _complete(
+        self, provider: str, system_prompt: str, user_msg: str, model: str,
+    ) -> tuple[str, int, int, float | None, str | None]:
+        """Send one judge prompt — returns ``(text, input_tokens, output_tokens, cost_or_None,
+        model_snapshot)``. Raises on transport errors (callers turn them into result errors)."""
+        if not model:
+            raise ValueError(
+                "no judge model — pass model=... or set AGENT_EVALUATOR_JUDGE_MODEL"
+            )
+        if provider == "custom":
+            assert self.call_fn is not None
+            out = self.call_fn(system_prompt, user_msg, model)
+            if isinstance(out, dict):
+                return (
+                    str(out.get("text") or ""), int(out.get("input_tokens") or 0),
+                    int(out.get("output_tokens") or 0),
+                    float(out["cost_usd"]) if out.get("cost_usd") is not None else 0.0, None,
+                )
+            return str(out or ""), 0, 0, 0.0, None
+        if provider == "ollama":
+            return self._complete_ollama(system_prompt, user_msg, model)
+        if provider == "openai_compatible":
+            return self._complete_openai_compatible(system_prompt, user_msg, model)
+        raise ValueError(f"provider {provider!r} has no generic transport")
+
+    def _complete_ollama(
+        self, system_prompt: str, user_msg: str, model: str,
+    ) -> tuple[str, int, int, float | None, str | None]:
+        import urllib.error
+        import urllib.request
+
+        body: dict[str, Any] = {
+            "model": model,
+            "stream": False,
+            "format": "json",
+            "options": {"temperature": 0},
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_msg},
+            ],
+        }
+        if self.think is not None:
+            body["think"] = self.think
+
+        def _post(payload: dict[str, Any]) -> dict[str, Any]:
+            req = urllib.request.Request(
+                f"{self.base_url}/api/chat", data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"}, method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=self.request_timeout or 600) as resp:  # noqa: S310
+                return json.loads(resp.read().decode("utf-8"))
+
+        try:
+            data = self._call_with_retry(lambda: _post(body))
+        except urllib.error.HTTPError as exc:
+            # Older Ollama / models without reasoning reject "think" — retry once without it.
+            detail = exc.read().decode("utf-8", "replace") if hasattr(exc, "read") else ""
+            if exc.code == 400 and "think" in detail and "think" in body:
+                body.pop("think")
+                data = self._call_with_retry(lambda: _post(body))
+            else:
+                raise RuntimeError(f"Ollama HTTP {exc.code}: {detail[:300]}") from exc
+        text = ((data.get("message") or {}).get("content") or "")
+        text = _strip_think_block(text)
+        return (text, int(data.get("prompt_eval_count") or 0), int(data.get("eval_count") or 0),
+                0.0, data.get("model"))
+
+    def _complete_openai_compatible(
+        self, system_prompt: str, user_msg: str, model: str,
+    ) -> tuple[str, int, int, float | None, str | None]:
+        try:
+            import openai
+        except ImportError as exc:
+            raise RuntimeError("openai library not installed. Run: pip install openai") from exc
+        if not self.base_url:
+            raise ValueError(
+                "provider='openai_compatible' needs base_url (or AGENT_EVALUATOR_JUDGE_BASE_URL)"
+            )
+        client = openai.OpenAI(
+            api_key=self.api_key or os.getenv("AGENT_EVALUATOR_JUDGE_API_KEY") or "not-needed",
+            base_url=self.base_url, timeout=self.request_timeout or 600,
+        )
+        completion = self._call_with_retry(lambda: client.chat.completions.create(
+            model=model, temperature=0, max_tokens=2048,
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_msg},
+            ],
+        ))
+        text = _strip_think_block(completion.choices[0].message.content or "")
+        usage = completion.usage
+        in_tok = usage.prompt_tokens if usage else 0
+        out_tok = usage.completion_tokens if usage else 0
+        # Price only models we know — never invent a cost for an unknown self-hosted model.
+        cost = None if model in _MODEL_PRICING else 0.0
+        return text, in_tok, out_tok, cost, getattr(completion, "model", None)
+
+    def _call_generic(
+        self, task_id: str, question: str, response: str, context: str | None,
+        provider: str, model: str,
+    ) -> dict[str, Any]:
+        context_available = bool(context and context.strip())
+        system_prompt = _build_system_prompt(
+            context_available=context_available, judge_criteria=self.judge_criteria or None,
+        )
+        user_msg = _build_user_message(question, response, context, self.max_context_chars)
+        try:
+            raw, in_tok, out_tok, cost, snapshot = self._complete(
+                provider, system_prompt, user_msg, model,
+            )
+        except Exception as e:  # noqa: BLE001 — a judge failure is a result error, not a crash
+            logger.warning("LLMJudge %s call failed for %s: %s", provider, task_id, e)
+            return {"task_id": task_id, "skipped": False, "error": str(e), "scores": None,
+                    "model": model, "cost_usd": 0.0}
+        if cost is None:
+            cost = self._estimate_cost(in_tok, out_tok, _MODEL_PRICING.get(model, _DEFAULT_PRICING))
+        result = self._parse_judge_response(
+            task_id, raw, cost, context_available=context_available,
+            judge_criteria=self.judge_criteria or None, model=model, model_snapshot=snapshot,
+        )
+        if isinstance(result, dict):
+            result.setdefault("provider", provider)
+        return result
+
+    def _call_generic_pairwise(
+        self, question: str, response_a: str, response_b: str, context: str | None,
+        provider: str, model: str,
+    ) -> dict[str, Any]:
+        user_msg = _build_pairwise_user_message(
+            question, response_a, response_b, context, self.max_context_chars,
+        )
+        try:
+            raw, in_tok, out_tok, cost, snapshot = self._complete(
+                provider, _PAIRWISE_SYSTEM_PROMPT, user_msg, model,
+            )
+        except Exception as e:  # noqa: BLE001
+            logger.warning("LLMJudge %s pairwise call failed: %s", provider, e)
+            return {"skipped": False, "error": str(e), "winner": None, "model": model,
+                    "cost_usd": 0.0}
+        if cost is None:
+            cost = self._estimate_cost(in_tok, out_tok, _MODEL_PRICING.get(model, _DEFAULT_PRICING))
+        return self._parse_pairwise_response(raw, cost, model=model, model_snapshot=snapshot)
 
     def _parse_pairwise_response(
         self,

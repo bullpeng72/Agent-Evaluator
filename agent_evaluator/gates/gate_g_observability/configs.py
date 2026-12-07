@@ -86,6 +86,22 @@ class ExplainabilityConfig:
     )
     min_reasoning_length: int = 20
     check_action_explanation_alignment: bool = False
+    # v1.2 — precision:
+    # graded: the reasoning check is a score, not a yes/no — the share of the expected reasons
+    #   present (``reasoning_density`` reasons per prose sentence; one "because" in a long report
+    #   no longer earns 1.0). False = the v1.1 rule (any marker anywhere → full credit).
+    graded: bool = True
+    reasoning_density: float = 0.2
+    # min_prose_ratio: below this share of prose (code blocks, HTML markup, tables and JSON are
+    #   not prose) the check does not apply — code / table outputs have nothing to explain in
+    #   sentences and used to score 0 regardless of quality (score None + not_applicable).
+    min_prose_ratio: float = 0.35
+    # use_language_packs: add the reasoning markers of the response's language(s)
+    #   (agent_evaluator.language_packs) to ``reasoning_markers``.
+    use_language_packs: bool = True
+    # llm_blend_weight: weight of an LLM-judge "explainability" criterion score (judge_criteria=
+    #   ["explainability"]) blended into Gate G with this check's score.
+    llm_blend_weight: float = 0.5
 
     def __post_init__(self) -> None:
         import warnings as _w

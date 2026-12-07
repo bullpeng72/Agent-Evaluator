@@ -157,6 +157,8 @@ class TestGateAMigrationEquivalence:
             "avg_goal_alignment", "avg_plan_coherence", "avg_subtask_completion",
             "avg_context_retention", "avg_knowledge_retention",
             "insufficient_data_warnings",
+            # v1.2 — verified-outcome TCR
+            "tcr_mode", "verified_tcr_pct", "verified_tasks", "tcr_component_used",
         }
 
     def test_gate_b_cross_references_gate_a_values(self):

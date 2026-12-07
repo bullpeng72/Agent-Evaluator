@@ -14,6 +14,31 @@ from __future__ import annotations
 
 import dataclasses
 
+# v1.2 — SLA classes: name → (p95_ms, p99_ms); (None, None) = latency not checked.
+SLA_CLASSES: dict[str, tuple[float | None, float | None]] = {
+    "single_call": (5_000.0, 10_000.0),
+    "multi_call": (30_000.0, 60_000.0),
+    "local_model": (60_000.0, 120_000.0),
+    "long_running": (600_000.0, 1_800_000.0),
+    "none": (None, None),
+}
+
+
+def register_sla_class(name: str, p95_ms: float | None, p99_ms: float | None) -> None:
+    """Add (or redefine) an SLA class for ``SLAConfig(sla_class=name)``.
+
+    Args:
+        name: Class name.
+        p95_ms: p95 latency target in ms (None with ``p99_ms`` None = latency not checked).
+        p99_ms: p99 latency target in ms.
+
+    Example:
+        >>> register_sla_class("batch_report", 120_000, 300_000)
+    """
+    if (p95_ms is None) != (p99_ms is None):
+        raise ValueError("p95_ms and p99_ms are both set or both None")
+    SLA_CLASSES[str(name)] = (p95_ms, p99_ms)
+
 
 @dataclasses.dataclass
 class SLAConfig:
@@ -35,9 +60,28 @@ class SLAConfig:
     max_cost_per_task: float | None = None
     budget_usd: float | None = None
     token_limit: int | None = None  # 태스크당 최대 허용 토큰 수 (None = 제한 없음)
+    # v1.2 — SLA class: latency targets that fit the kind of run. One 5 s target for everything
+    # failed a local 35B model (20-60 s per call) and every multi-call pipeline stage. A class
+    # sets p95_ms / p99_ms unless they were given explicitly (≠ the defaults):
+    #   "single_call" 5 s / 10 s · "multi_call" 30 s / 60 s · "local_model" 60 s / 120 s ·
+    #   "long_running" 10 min / 30 min · "none" — latency is not checked (cost / tokens still are).
+    # Add classes with register_sla_class().
+    sla_class: str | None = None
 
     def __post_init__(self) -> None:
         import warnings as _w
+
+        if self.sla_class is not None:
+            if self.sla_class not in SLA_CLASSES:
+                raise ValueError(
+                    f"SLAConfig: unknown sla_class {self.sla_class!r}; "
+                    f"known: {sorted(SLA_CLASSES)} (register_sla_class adds more)"
+                )
+            _p95, _p99 = SLA_CLASSES[self.sla_class]
+            if _p95 is not None and self.p95_ms == 5000.0:
+                self.p95_ms = float(_p95)
+            if _p99 is not None and self.p99_ms == 10000.0:
+                self.p99_ms = float(_p99)
 
         # C-10: 음수 SLA 임계값은 모든 태스크가 breach로 처리돼 Gate C를 0에 수렴시킴
         if self.p95_ms < 0:

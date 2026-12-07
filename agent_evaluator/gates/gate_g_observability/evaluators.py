@@ -14,6 +14,34 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
+# v1.2 — prose extraction for the explainability check
+_RE_FENCE = re.compile(r"```.*?(?:```|\Z)", re.DOTALL)
+_RE_TABLE_LINE = re.compile(r"^\s*\|.*\|\s*$", re.MULTILINE)
+_RE_JSON_LINE = re.compile(r"^\s*[\[{].*[\]}]\s*,?\s*$", re.MULTILINE)
+_RE_SENTENCE = re.compile(r"(?<=[.!?。？!])\s+|\n+")
+
+
+def prose_of(response: str) -> tuple[str, float]:
+    """The prose part of a response and its share of the visible text (0-1).
+
+    Code blocks, HTML markup, markdown table rows and JSON lines are not prose.
+
+    Example:
+        >>> prose_of("Revenue rose 12% because prices went up.")[1]
+        1.0
+    """
+    from agent_evaluator.core.trackers.layer1 import scoring_text
+
+    visible = scoring_text(response or "")
+    if not visible.strip():
+        return "", 0.0
+    text = _RE_FENCE.sub(" ", visible)
+    text = _RE_TABLE_LINE.sub(" ", text)
+    text = _RE_JSON_LINE.sub(" ", text)
+    prose = re.sub(r"[ \t]+", " ", text).strip()
+    base = len(re.sub(r"\s+", "", visible))
+    return prose, (len(re.sub(r"\s+", "", prose)) / base) if base else 0.0
+
 
 def eval_observability(
     tool_calls: list[dict[str, Any]],
@@ -115,11 +143,28 @@ def eval_explainability(
         config: ExplainabilityConfig 인스턴스.
 
     Returns:
-        {score, checks, violations, has_reasoning, has_citations}
+        {score, checks, violations, has_reasoning, has_citations} — v1.2 also
+        ``reasoning_score`` (0-1), ``prose_ratio`` and ``llm_blend_weight``; ``score`` is None
+        with ``not_applicable: True`` + ``reason`` when the response is mostly code / tables.
     """
     response_lower = response.lower() if response else ""
     checks: dict[str, bool] = {}
     violations: list[str] = []
+    graded = bool(getattr(config, "graded", False))
+    _blend_w = getattr(config, "llm_blend_weight", 0.5)
+
+    # v1.2: an output that is mostly code / tables / markup has nothing to explain in sentences.
+    prose, prose_ratio = prose_of(response or "")
+    min_prose = float(getattr(config, "min_prose_ratio", 0.0) or 0.0)
+    if min_prose > 0 and (response or "").strip() and prose_ratio < min_prose:
+        return {
+            "score": None, "checks": {}, "violations": [], "has_reasoning": None,
+            "has_citations": None, "unexplained_tools": [], "reasoning_score": None,
+            "prose_ratio": round(prose_ratio, 4), "llm_blend_weight": _blend_w,
+            "not_applicable": True,
+            "reason": f"mostly code / tables (prose {prose_ratio:.0%} < {min_prose:.0%})",
+        }
+    reasoning_score: float | None = None
 
     require_reasoning = getattr(config, "require_reasoning", True)
     reasoning_markers = getattr(config, "reasoning_markers", [])
@@ -131,11 +176,32 @@ def eval_explainability(
 
     # Reasoning check
     if require_reasoning:
-        has_reasoning = any(m.lower() in response_lower for m in reasoning_markers)
+        markers = list(reasoning_markers or [])
+        if getattr(config, "use_language_packs", False):
+            from agent_evaluator.language_packs import packs_for
+
+            for _pack in packs_for(response or ""):
+                markers.extend(m for m in _pack.reasoning_markers if m not in markers)
+        if graded:
+            # v1.2: markers on word boundaries for ASCII words ("since" ≠ "sincere"), counted
+            # per prose sentence against the expected density.
+            from agent_evaluator.language_packs import marker_pattern
+
+            _pat = marker_pattern(markers)
+            _sentences = [s for s in _RE_SENTENCE.split(prose) if len(s.strip()) >= 4]
+            _with_reason = sum(1 for s in _sentences if _pat.search(s))
+            _density = max(0.01, float(getattr(config, "reasoning_density", 0.2) or 0.2))
+            _expected = max(1, round(len(_sentences) * _density))
+            reasoning_score = min(1.0, _with_reason / _expected)
+            has_reasoning = _with_reason > 0
+        else:
+            has_reasoning = any(m.lower() in response_lower for m in markers)
         long_enough = len(response.strip()) >= min_reasoning_length if response else False
         checks["reasoning"] = has_reasoning and long_enough
         if not checks["reasoning"]:
             violations.append("missing_reasoning")
+        if graded:
+            reasoning_score = (reasoning_score or 0.0) if long_enough else 0.0
 
     # Uncertainty check
     if require_uncertainty_expression:
@@ -182,8 +248,12 @@ def eval_explainability(
 
     # checks가 비었으면 요구 사항 없음 → score=None으로 Gate G 집계에서 제외
     # (요구사항을 모두 비활성화한 상태에서 만점 1.0이 Gate G에 기여되던 문제 방지)
-    passed = sum(1 for v in checks.values() if v)
-    score: float | None = passed / len(checks) if checks else None
+    # v1.2 graded: the reasoning check contributes its 0-1 score instead of pass/fail.
+    if graded and reasoning_score is not None and "reasoning" in checks:
+        passed_f = reasoning_score + sum(1 for k, v in checks.items() if k != "reasoning" and v)
+    else:
+        passed_f = float(sum(1 for v in checks.values() if v))
+    score: float | None = passed_f / len(checks) if checks else None
 
     return {
         "score": round(score, 4) if score is not None else None,
@@ -192,6 +262,9 @@ def eval_explainability(
         "has_reasoning": checks.get("reasoning"),   # None = 검사 미실행
         "has_citations": checks.get("citations"),   # None = 검사 미실행
         "unexplained_tools": unexplained_tools,
+        "reasoning_score": round(reasoning_score, 4) if reasoning_score is not None else None,
+        "prose_ratio": round(prose_ratio, 4),
+        "llm_blend_weight": _blend_w,
     }
 
 

@@ -991,3 +991,113 @@ def eval_context_window(
         "information_density": round(information_density, 4),
         "density_ok": density_ok,
     }
+
+
+# ---------------------------------------------------------------------------
+# v1.2 — claimed vs actual tool use
+# ---------------------------------------------------------------------------
+
+def _call_name(call: Any) -> str:
+    if isinstance(call, dict):
+        return str(call.get("tool_name") or call.get("tool") or call.get("name") or "")
+    return str(getattr(call, "tool_name", None) or getattr(call, "name", None) or "")
+
+
+def _call_failed(call: Any) -> bool:
+    get = call.get if isinstance(call, dict) else (lambda k, d=None: getattr(call, k, d))
+    if get("error"):
+        return True
+    if get("success") is False:
+        return True
+    return str(get("status") or "").lower() in ("error", "failed", "failure")
+
+
+def _alias_claims(text: str, alias: str, claim_terms: tuple[str, ...],
+                  advice_cues: tuple[str, ...], window: int = 24) -> bool:
+    """True when ``text`` quotes a result of ``alias`` — the alias followed (within ``window``
+    characters, same sentence) by a claim term, and not by an advice / intent phrase."""
+    low = text.lower()
+    a = alias.lower().strip()
+    if len(a) < 3:
+        return False
+    for m in re.finditer(re.escape(a), low):
+        tail = low[m.end(): m.end() + window]
+        tail = re.split(r"[.!?。\n]", tail, maxsplit=1)[0]
+        if not any(t in tail for t in claim_terms):
+            continue
+        if any(c in tail for c in advice_cues):
+            continue
+        # "before running X" / "you should run X" — advice that precedes the alias
+        head = low[max(0, m.start() - window): m.start()]
+        head = re.split(r"[.!?。\n]", head)[-1]
+        if any(c in head for c in advice_cues if c.endswith(" ") or c.isascii()):
+            continue
+        return True
+    return False
+
+
+def eval_tool_claims(
+    response: str | None,
+    tool_calls: list[Any] | None,
+    available_tools: list[str] | dict[str, list[str]] | None = None,
+) -> dict[str, Any] | None:
+    """Check that the response only quotes results of tools that actually ran and succeeded.
+
+    A model that could call a tool but did not — or whose call failed — sometimes still writes
+    "the checker's verdict: pass". That answer looks grounded and is not (HAIR-Platform field
+    report, 2026-12). This check finds such claims.
+
+    Args:
+        response: The agent's final answer.
+        tool_calls: The calls made in this task (dicts with ``tool_name``/``name``, optional
+            ``error`` / ``success`` / ``status``).
+        available_tools: Tools the agent could call — a list of names, or ``{name: [aliases]}``
+            when the answer refers to a tool by a display name ("the style checker").
+            Without it only failed calls can be checked.
+
+    Returns:
+        ``{"claim_integrity": 0|1, "uncalled_claims": [...], "failed_claims": [...]}``, or
+        None when there is nothing to check (no response, or no tools at all).
+
+    Example:
+        >>> eval_tool_claims("The style checker verdict: pass.", [],
+        ...                  {"style_check": ["style checker"]})["uncalled_claims"]
+        ['style_check']
+    """
+    from agent_evaluator.language_packs import all_words
+
+    if not response or not response.strip():
+        return None
+    calls = list(tool_calls or [])
+    if isinstance(available_tools, dict):
+        aliases = {str(k): [str(k), *[str(a) for a in (v or [])]] for k, v in available_tools.items()}
+    else:
+        aliases = {str(k): [str(k)] for k in (available_tools or [])}
+    for c in calls:
+        n = _call_name(c)
+        if n and n not in aliases:
+            aliases[n] = [n]
+    if not aliases:
+        return None
+    for name, al in aliases.items():  # snake_case names are also written with spaces
+        spaced = name.replace("_", " ").replace("-", " ")
+        if spaced != name and spaced not in al:
+            al.append(spaced)
+    claim_terms = all_words("claim_terms")
+    advice = all_words("advice_cues")
+    ok_called = {_call_name(c).lower() for c in calls if not _call_failed(c)}
+    failed = {_call_name(c).lower() for c in calls if _call_failed(c)} - ok_called
+    uncalled_claims: list[str] = []
+    failed_claims: list[str] = []
+    for name, al in aliases.items():
+        key = name.lower()
+        if key in ok_called:
+            continue
+        if any(_alias_claims(response, a, claim_terms, advice) for a in al):
+            (failed_claims if key in failed else uncalled_claims).append(name)
+    bad = bool(uncalled_claims or failed_claims)
+    return {
+        "claim_integrity": 0.0 if bad else 1.0,
+        "uncalled_claims": uncalled_claims,
+        "failed_claims": failed_claims,
+    }

@@ -20,6 +20,38 @@ from typing import Any
 from agent_evaluator.gates.base import _g, _min_sample_warning
 
 
+def _judge_explainability(task: Any) -> float | None:
+    lj = getattr(task, "llm_judge", None) or (getattr(task, "extra", None) or {}).get("llm_judge")
+    if not isinstance(lj, dict) or lj.get("skipped") or lj.get("error"):
+        return None
+    raw = (lj.get("scores") or {}).get("explainability")
+    try:
+        return min(1.0, max(0.0, float(raw) / 5.0)) if raw is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def explainability_value(task: Any) -> float | None:
+    """A task's explainability for Gate G — the marker check, the LLM judge, or their blend.
+
+    Args:
+        task: A ``TaskResult``.
+
+    Returns:
+        ``(1 - w) × check + w × judge/5`` when both exist (``w`` = the check's
+        ``llm_blend_weight``, default 0.5); either one alone; None when neither applies.
+    """
+    ex = (getattr(task, "extra", None) or {}).get("explainability")
+    check = ex.get("score") if isinstance(ex, dict) else None
+    judge = _judge_explainability(task)
+    if judge is None:
+        return float(check) if check is not None else None
+    if check is None:
+        return judge
+    w = min(1.0, max(0.0, float((ex or {}).get("llm_blend_weight", 0.5))))
+    return (1.0 - w) * float(check) + w * judge
+
+
 def compute(
     tasks: list[Any],
     tool_call_analyzer: Any,
@@ -76,13 +108,10 @@ def compute(
         avg_obs_custom = sum(_obs_custom_scores) / len(_obs_custom_scores) if _obs_custom_scores else None
         _obs_custom_n = len(_obs_custom_scores)
 
-        _expl_vals = [
-            s for s in (
-                (t.extra or {}).get("explainability", {}).get("score")
-                for t in tasks
-                if (t.extra or {}).get("explainability") is not None
-            ) if s is not None
-        ]
+        # v1.2: blend an LLM-judge "explainability" criterion score when present (judge_criteria=
+        # ["explainability"]); a judge score alone counts too — it can rate code / tables that
+        # the marker check leaves not-applicable.
+        _expl_vals = [s for s in (explainability_value(t) for t in tasks) if s is not None]
         avg_explainability = sum(_expl_vals) / len(_expl_vals) if _expl_vals else None
         _expl_n = len(_expl_vals)
 
@@ -152,7 +181,7 @@ def compute(
     # _obs_score=None이면 Gate G 데이터 없음 → 호출자(monitor.py)의 _scored에서 제외
     _g_s = round(float(_obs_score), 4) if _obs_score is not None else None
 
-    return _g(_g_s, "Observability", {
+    group = _g(_g_s, "Observability", {
         "tool_coverage": round(_tool_coverage, 4) if _tool_coverage is not None else None,
         "hallucination_rate": round(hall_rate, 4) if hall_rate is not None else None,
         "avg_observability_score": round(avg_obs_custom, 4) if avg_obs_custom is not None else None,
@@ -161,3 +190,14 @@ def compute(
         "avg_latency_attribution": round(_avg_latency_attribution, 4) if _avg_latency_attribution is not None else None,
         "insufficient_data_warnings": _g_insufficient if _g_insufficient else None,
     })
+    # v1.2: nothing scored and every explainability check said "mostly code / tables" — the Gate
+    # does not apply to these outputs (not "no data": nothing was missing).
+    if _g_s is None:
+        _ex = [(t.extra or {}).get("explainability") for t in tasks]
+        _ex = [e for e in _ex if isinstance(e, dict)]
+        if _ex and all(e.get("not_applicable") for e in _ex):
+            group["measurement"] = {
+                "state": "not_applicable",
+                "reason": "outputs are mostly code / tables — no prose to explain",
+            }
+    return group

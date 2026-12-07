@@ -1,12 +1,12 @@
 # API Reference
 
-Full API documentation for Agent Evaluator v1.1.3.
+Full API documentation for Agent Evaluator v1.2.0.
 
 ---
 
 ## Version info
 
-- **Version:** v1.1.3
+- **Version:** v1.2.0
 - **Python:** 3.8+
 - **Last updated:** 2026-09-17
 
@@ -1033,6 +1033,32 @@ Specifies which API provider the LLM Judge uses.
 AGENT_EVALUATOR_JUDGE_PROVIDER=auto        # default: auto-select whichever provider has an API key
 AGENT_EVALUATOR_JUDGE_PROVIDER=anthropic   # prefer the Anthropic API
 AGENT_EVALUATOR_JUDGE_PROVIDER=openai      # prefer the OpenAI API
+AGENT_EVALUATOR_JUDGE_PROVIDER=ollama      # v1.2: local Ollama (needs AGENT_EVALUATOR_JUDGE_MODEL; OLLAMA_BASE_URL)
+AGENT_EVALUATOR_JUDGE_PROVIDER=openai_compatible  # v1.2: + AGENT_EVALUATOR_JUDGE_BASE_URL / _API_KEY / _MODEL
+```
+
+### Local / self-hosted judge and host transports (v1.2+)
+
+The provider no longer has to be guessed from the model name. Local and `call_fn` calls cost 0;
+unknown self-hosted models are never priced.
+
+```python
+# Ollama — native /api/chat, JSON output, reasoning ("think") off by default
+judge = LLMJudge(model="exaone3.5:7.8b", provider="ollama", base_url="http://localhost:11434")
+
+# Any OpenAI-compatible server (vLLM, LM Studio, gateways)
+judge = LLMJudge(model="qwen2.5-7b-instruct", provider="openai_compatible",
+                 base_url="http://vllm:8000/v1", api_key=None, request_timeout=120)
+
+# The host's own transport — every judge call goes through it (queue, quotas, logging)
+def gateway(system_prompt: str, user_message: str, model: str) -> str | dict:
+    return my_llm_queue.complete(model, system_prompt, user_message)   # text, or
+    # {"text": ..., "input_tokens": ..., "output_tokens": ..., "cost_usd": ...}
+judge = LLMJudge(model="local-judge", call_fn=gateway)                 # provider "custom"
+
+# Pass-through
+PerformanceMonitor(enable_llm_judge=True, judge_model="exaone3.5:7.8b", judge_provider="ollama")
+LLMJudgeConfig(model="exaone3.5:7.8b", provider="ollama", base_url=..., call_fn=..., think=False)
 ```
 
 ### Pairwise (A/B) comparison — `judge_pairwise()` (v0.9.8+)
@@ -1095,6 +1121,32 @@ def agent(question: str, ground_truth: str = "") -> str:
 ```
 
 ---
+
+### v1.2 — profiles, SLA classes, language packs, calibration
+
+```python
+from agent_evaluator import (EvalProfile, register_profile, detect_profile,
+                             LanguagePack, register_language_pack, register_sla_class, SLAConfig)
+
+PerformanceMonitor(profile="code")   # qa | document | code | structured | message | review |
+                                     # rag | tool_use | multi_agent | legacy | "auto"
+register_profile(EvalProfile("sql", "Text-to-SQL", {"G": "SQL output"}, sla_class="single_call"))
+SLAConfig(sla_class="local_model")   # single_call 5 s · multi_call 30 s · local_model 60 s ·
+                                     # long_running 10 min · none (latency not checked)
+register_sla_class("batch_report", 120_000, 300_000)
+register_language_pack(LanguagePack(code="de", reasoning_markers=("weil", "daher")))
+
+# Gate B — claimed vs actual tool use (opt-in per task)
+create_taskresult(..., extra={"available_tools": {"style_check": ["style checker"]}})
+
+# Gate verdicts vs human pass/fail labels
+from agent_evaluator.gate_calibration import GateLabel, calibrate_gates
+report = calibrate_gates([GateLabel("r1", "results/r1.json", {"G": "fail", "overall": "pass"})])
+report["gates"]["G"]  # agreement, kappa, false_pass_rate, suggested_threshold, ...
+```
+
+Reports carry `overall.scoring_version = "1.2"`, `overall.coverage`, `overall.profile` and a
+`measurement = {state, reason}` on every Gate (`measured` / `not_applicable` / `no_data` / `error`).
 
 ## 10. Anomaly detection / streaming / alerts
 
@@ -1770,4 +1822,4 @@ FrameworkLiteral,   # a Literal of the 24 frameworks (plus "native")
 
 ---
 
-*Agent Evaluator v1.1.3 — [GitHub](https://github.com/bullpeng72/Agent-Evaluator) | [example directory](../Evaluator_Examples/)*
+*Agent Evaluator v1.2.0 — [GitHub](https://github.com/bullpeng72/Agent-Evaluator) | [example directory](../Evaluator_Examples/)*

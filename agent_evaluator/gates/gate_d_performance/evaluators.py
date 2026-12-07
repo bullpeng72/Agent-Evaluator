@@ -46,11 +46,21 @@ def eval_sla(
     actual_ms = execution_time_s * 1000.0
     breaches: list[str] = []
 
-    latency_ok = actual_ms <= p95_ms and actual_ms <= p99_ms
-    if actual_ms > p95_ms:
-        breaches.append(f"latency {actual_ms:.0f}ms > p95 {p95_ms:.0f}ms")
-    if actual_ms > p99_ms:
-        breaches.append(f"latency {actual_ms:.0f}ms > p99 {p99_ms:.0f}ms")
+    # v1.2: sla_class="none" (or a class without latency targets) — latency is not checked.
+    _sla_class = getattr(config, "sla_class", None)
+    _latency_checked = True
+    if _sla_class is not None:
+        from agent_evaluator.gates.gate_d_performance.configs import SLA_CLASSES
+
+        _latency_checked = SLA_CLASSES.get(_sla_class, (1.0, 1.0))[0] is not None
+    if _latency_checked:
+        latency_ok = actual_ms <= p95_ms and actual_ms <= p99_ms
+        if actual_ms > p95_ms:
+            breaches.append(f"latency {actual_ms:.0f}ms > p95 {p95_ms:.0f}ms")
+        if actual_ms > p99_ms:
+            breaches.append(f"latency {actual_ms:.0f}ms > p99 {p99_ms:.0f}ms")
+    else:
+        latency_ok = True
 
     cost_ok = True
     if max_cost is not None and cost_usd is not None:
@@ -111,7 +121,8 @@ def eval_sla(
             "budget_usd": getattr(config, "budget_usd", None),
             # Gate D p95 정규화 임계값으로 사용 (_compute_harness_groups에서 참조)
             # C-19 동일 수정: None만 폴백, 0.0은 유효한 설정
-            "p95_ms": p95_ms,
+            "p95_ms": p95_ms if _latency_checked else None,
+            "sla_class": _sla_class,
         },
     }
 

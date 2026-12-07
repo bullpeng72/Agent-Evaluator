@@ -43,10 +43,34 @@
         "name": { "type": "string" },
         "score": { "$ref": "#/$defs/score" },
         "status": { "$ref": "#/$defs/status" },
-        "gate": { "$ref": "#/$defs/status", "description": "status와 항상 동일 — 하위호환용 중복 필드." }
+        "gate": { "$ref": "#/$defs/status", "description": "status와 항상 동일 — 하위호환용 중복 필드." },
+        "measurement": { "$ref": "#/$defs/measurement" }
+      }
+    },
+    "measurement": {
+      "description": "v1.2 measurement state — measured / not_applicable (the Gate does not apply to this run) / no_data (applies, nothing recorded) / error (the Gate's computation raised; the other Gates are still scored).",
+      "type": "object", "additionalProperties": false, "required": ["state", "reason"],
+      "properties": {
+        "state": { "type": "string", "enum": ["measured", "not_applicable", "no_data", "error"] },
+        "reason": { "type": ["string", "null"] }
+      }
+    },
+    "gate_error": {
+      "description": "v1.2 — a Gate whose computation raised (measurement.state == 'error').",
+      "allOf": [{ "$ref": "#/$defs/gate_envelope" }],
+      "properties": {
+        "score": { "type": "null" },
+        "details": {
+          "type": "object", "additionalProperties": false, "required": ["error"],
+          "properties": { "error": { "type": "object", "required": ["type", "message"],
+            "properties": { "type": { "type": "string" }, "message": { "type": "string" } } } }
+        }
       }
     },
     "gate_A": {
+      "if": { "required": ["measurement"], "properties": { "measurement": { "required": ["state"], "properties": { "state": { "const": "error" } } } } },
+      "then": { "$ref": "#/$defs/gate_error" },
+      "else": {
       "allOf": [{ "$ref": "#/$defs/gate_envelope" }],
       "properties": {
         "details": {
@@ -64,12 +88,20 @@
             "avg_subtask_completion": { "$ref": "#/$defs/rate" },
             "avg_context_retention": { "$ref": "#/$defs/rate" },
             "avg_knowledge_retention": { "$ref": "#/$defs/rate" },
+            "tcr_mode": { "type": "string", "enum": ["verified", "legacy"] },
+            "verified_tcr_pct": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
+            "verified_tasks": { "$ref": "#/$defs/count" },
+            "tcr_component_used": { "type": "boolean" },
             "insufficient_data_warnings": { "$ref": "#/$defs/warnings" }
           }
         }
       }
+    }
     },
     "gate_B": {
+      "if": { "required": ["measurement"], "properties": { "measurement": { "required": ["state"], "properties": { "state": { "const": "error" } } } } },
+      "then": { "$ref": "#/$defs/gate_error" },
+      "else": {
       "allOf": [{ "$ref": "#/$defs/gate_envelope" }],
       "properties": {
         "details": {
@@ -91,12 +123,18 @@
             "avg_scope_score": { "$ref": "#/$defs/rate" },
             "avg_tool_parameter_safety": { "$ref": "#/$defs/rate" },
             "avg_context_window": { "$ref": "#/$defs/rate" },
+            "avg_tool_claim_integrity": { "$ref": "#/$defs/rate" },
+            "tool_claim_violations": { "type": ["array", "null"], "items": { "type": "object" } },
             "insufficient_data_warnings": { "$ref": "#/$defs/warnings" }
           }
         }
       }
+    }
     },
     "gate_C": {
+      "if": { "required": ["measurement"], "properties": { "measurement": { "required": ["state"], "properties": { "state": { "const": "error" } } } } },
+      "then": { "$ref": "#/$defs/gate_error" },
+      "else": {
       "allOf": [{ "$ref": "#/$defs/gate_envelope" }],
       "properties": {
         "details": {
@@ -118,8 +156,12 @@
           }
         }
       }
+    }
     },
     "gate_D": {
+      "if": { "required": ["measurement"], "properties": { "measurement": { "required": ["state"], "properties": { "state": { "const": "error" } } } } },
+      "then": { "$ref": "#/$defs/gate_error" },
+      "else": {
       "allOf": [{ "$ref": "#/$defs/gate_envelope" }],
       "properties": {
         "details": {
@@ -149,8 +191,12 @@
           }
         }
       }
+    }
     },
     "gate_E": {
+      "if": { "required": ["measurement"], "properties": { "measurement": { "required": ["state"], "properties": { "state": { "const": "error" } } } } },
+      "then": { "$ref": "#/$defs/gate_error" },
+      "else": {
       "allOf": [{ "$ref": "#/$defs/gate_envelope" }],
       "properties": {
         "details": {
@@ -177,8 +223,12 @@
           }
         }
       }
+    }
     },
     "gate_F": {
+      "if": { "required": ["measurement"], "properties": { "measurement": { "required": ["state"], "properties": { "state": { "const": "error" } } } } },
+      "then": { "$ref": "#/$defs/gate_error" },
+      "else": {
       "allOf": [{ "$ref": "#/$defs/gate_envelope" }],
       "properties": {
         "details": {
@@ -199,8 +249,12 @@
           }
         }
       }
+    }
     },
     "gate_G": {
+      "if": { "required": ["measurement"], "properties": { "measurement": { "required": ["state"], "properties": { "state": { "const": "error" } } } } },
+      "then": { "$ref": "#/$defs/gate_error" },
+      "else": {
       "allOf": [{ "$ref": "#/$defs/gate_envelope" }],
       "properties": {
         "details": {
@@ -220,6 +274,7 @@
           }
         }
       }
+    }
     },
     "overall": {
       "type": "object",
@@ -232,6 +287,23 @@
         "scored_groups": {
           "type": "integer", "minimum": 0, "maximum": 7,
           "description": "score가 null이 아닌 Gate 개수 — 몇 개의 이질적 지표를 평균했는지."
+        },
+        "coverage": {
+          "description": "v1.2 — how many applicable Gates produced a score, and why the rest did not.",
+          "type": "object", "additionalProperties": false,
+          "required": ["measured", "applicable", "ratio", "by_state", "reasons"],
+          "properties": {
+            "measured": { "$ref": "#/$defs/count" }, "applicable": { "$ref": "#/$defs/count" },
+            "ratio": { "type": "number", "minimum": 0, "maximum": 1 },
+            "by_state": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "string" } } },
+            "reasons": { "type": "object", "additionalProperties": { "type": "string" } }
+          }
+        },
+        "scoring_version": { "type": "string", "description": "v1.2 — scoring rules version; do not compare overall scores across versions." },
+        "profile": {
+          "description": "v1.2 — the evaluation profile applied (auto = detected from the tasks).",
+          "type": "object", "additionalProperties": false, "required": ["name", "auto"],
+          "properties": { "name": { "type": "string" }, "auto": { "type": "boolean" } }
         },
         "scored_group_ids": {
           "type": "array", "items": { "type": "string" },

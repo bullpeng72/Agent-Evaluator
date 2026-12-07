@@ -41,7 +41,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-__version__ = "1.1.3"
+__version__ = "1.2.0"
 __author__ = "Sungwoo Kim"
 
 # Exception hierarchy (경량 — 외부 의존성 없음)
@@ -169,6 +169,7 @@ from .gates.gate_d_performance.configs import (
     ResourceBudgetConfig,
     SLAConfig,
     TTFTVariabilityConfig,
+    register_sla_class,
 )
 from .gates.gate_e_security.configs import (
     ComplianceConfig,
@@ -198,6 +199,8 @@ from .integrations.framework_integrations import (
     to_graph_state,
     to_task_string,
 )
+from .language_packs import LanguagePack, register_language_pack
+from .profiles import EvalProfile, detect_profile, register_profile
 
 # Task 6: QuickEval — 원스톱 평가 Facade
 from .quick_eval import CompareResult, HarnessEvaluationGate, QuickEval
@@ -308,6 +311,13 @@ def __getattr__(name: str):  # noqa: N807
 
 
 __all__ = [
+    # v1.2: profiles, language packs, SLA classes
+    'EvalProfile',
+    'register_profile',
+    'detect_profile',
+    'LanguagePack',
+    'register_language_pack',
+    'register_sla_class',
     # Exceptions
     'AgentEvaluatorError',
     'ValidationError',
