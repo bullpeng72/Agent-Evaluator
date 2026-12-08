@@ -1,5 +1,19 @@
 # Changelog
 
+## v1.2.2 (2026-12-08) — host integration without workarounds: pre-record hooks, per-task pricing, report targets & single-output mode
+
+Driven by a production Korean human/AI work platform that evaluates every AI output as it is produced (online, one output at a time). To get usable results it had to replace `record_task`, rebuild frozen `TaskResult`s with `dataclasses.replace`, overwrite `token_tracker.pricing` and wrap `utils.targets.load_targets`. Each now has an official replacement; defaults are unchanged.
+
+- ✨ **Pre-record hooks** — `PerformanceMonitor(pre_record=[fn])` / `monitor.add_pre_record(fn)`; `fn(task_result, options) -> task_result` runs at the start of `record_task`, and `options` (`ground_truth`, `context`, `expected_elements`) may be edited.
+- ✨ **`agent_evaluator.task_transforms`** — `with_scoring_text` (score the visible text, e.g. an HTML deck's), `with_outcome(verified=, success=)`, `with_sla_class` (re-grade latency against an SLA class), `with_pricing` (per-task price or `"unknown"`). Each returns a copy.
+- 🐛 **No guessed costs** — a task priced `"unknown"` is not costed; token stats gain `unpriced_tasks` and `cost_known`. Reports show "Total Cost unknown", drop the cost-efficiency block and the "At 100,000 calls this configuration costs about $…" projection (it used the Claude Sonnet default for free local-model runs).
+- ✨ **`gate_c_include_sla=False`** — Gate C leaves latency to Gate D, so one slow answer is not reported by two Gates. Default unchanged (`True`).
+- ✨ **Report options** — `generate_comprehensive_html_report(monitor, targets=…, mode=…)`. `targets` (`{"gate_default", "gates", "note"}`) replaces `.aoo/targets.json` and the next-action card says where they come from. `mode="single"` (one production output): "No issues found / Review this output / Check this output" instead of a deploy verdict, and eval-set sections (freshness, path-to-green fix plan, briefs, proof panel, sample guidance, history, experiments…), the sample-size confidence badge, the narrative banner and CLI commands are left out.
+- 🐛 **Accuracy is "not measured" without a ground truth** — `accuracy_score` defaults to 0, so reports showed "Accuracy 0.0%" and ranked "low accuracy" as the top fix. `get_accuracy_scores()` gains `measured_count`; failure reasons and low-scorer selection only use accuracy for tasks with a ground truth.
+- 🐛 **Gate D formula shows the real latency bar** — details gain `p95_threshold_s`; the report's "1 − P95/10s · 10s baseline ceiling" was fixed text (and its contribution was recomputed against 10s even when the SLA bar was 30s or 60s).
+- 🐛 **Phone width** — wide tables scroll inside their own box; the page no longer scrolls sideways at 400px.
+- ✅ **Korean business golden set** (`tests/data/golden_ko_business.json`, 15 labelled outputs): 9 verdicts pinned, 5 known gaps as strict xfails (HTML deck, truncated deck, empty answer, work notes, wrong figure) — fixing one fails the run until it is pinned. 26 new tests in `tests/test_v122_host_integration.py`; `harness_groups.schema.json` adds `D.details.p95_threshold_s`.
+
 ## v1.2.1 (2026-12-07) — LLM-judge explainability now reaches Gate G
 
 Fix found by running the 1.2.0 judge on a production Korean platform's golden set (15 human-labelled outputs, local 35B judge): with `judge_criteria=["explainability"]` the judge ran and scored every output, yet Gate G was identical with and without it.

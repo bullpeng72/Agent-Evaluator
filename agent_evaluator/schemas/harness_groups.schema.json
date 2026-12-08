@@ -169,6 +169,7 @@
           "required": ["p95_latency_s", "sla_window_penalty", "sla_budget_penalty", "insufficient_data_warnings"],
           "properties": {
             "p95_latency_s": { "type": "number", "minimum": 0 },
+            "p95_threshold_s": { "type": ["number", "null"], "minimum": 0, "description": "v1.2.2 — latency bar Gate D used (SLA p95 / SLA class, else 10s); null when latency was not scored" },
             "avg_efficiency_calibrated_score": { "$ref": "#/$defs/rate" },
             "avg_efficiency_ratio": { "type": ["number", "null"] },
             "efficiency_ratio_reference_cost": {

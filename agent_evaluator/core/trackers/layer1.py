@@ -747,6 +747,7 @@ class AccuracyEvaluator(BaseTracker):
                 "std_accuracy": 0.0,
                 "high_accuracy_count": 0,
                 "low_accuracy_count": 0,
+                "measured_count": 0,  # v1.2.2: no task had a ground truth — accuracy not measured
             }
 
         df = pd.DataFrame(self._evaluations)
@@ -761,6 +762,7 @@ class AccuracyEvaluator(BaseTracker):
                 "std_accuracy": 0.0,
                 "high_accuracy_count": 0,
                 "low_accuracy_count": 0,
+                "measured_count": 0,  # v1.2.2: no task had a ground truth — accuracy not measured
             }
 
         std_val = measured.std()
@@ -1979,10 +1981,22 @@ class TokenEconomyTracker(BaseTracker):
 
     def track_usage(self, task_id: str, input_tokens: int,
                    output_tokens: int, task_type: str, model: str = "default",
-                   framework: str = "native"):
-        """Track token usage for a task"""
+                   framework: str = "native",
+                   pricing: dict[str, float] | str | None = None):
+        """Track token usage for a task.
+
+        ``pricing`` (v1.2.2) — this task's own price ``{"input", "output"}`` (USD per 1k tokens), or
+        ``"unknown"``: the task is not costed and counted in ``unpriced_tasks`` instead of being
+        priced at the tracker's default (which used to make free local-model runs look costly)."""
         total_tokens = input_tokens + output_tokens
-        cost = self._calculate_cost(input_tokens, output_tokens)
+        priced = True
+        if pricing == "unknown":
+            cost, priced = 0.0, False
+        elif isinstance(pricing, dict) and {"input", "output"} <= set(pricing):
+            cost = ((input_tokens / 1000) * float(pricing["input"])
+                    + (output_tokens / 1000) * float(pricing["output"]))
+        else:
+            cost = self._calculate_cost(input_tokens, output_tokens)
 
         self._usage_log.append({
             "task_id": task_id,
@@ -1993,6 +2007,7 @@ class TokenEconomyTracker(BaseTracker):
             "output_tokens": output_tokens,
             "total_tokens": total_tokens,
             "cost": cost,
+            "priced": priced,
             "timestamp": datetime.now()
         })
 
@@ -2012,9 +2027,11 @@ class TokenEconomyTracker(BaseTracker):
                 "avg_cost_per_task": 0.0, "estimated_monthly_cost": 0.0,
                 "token_distribution": {"input_ratio": 0.0, "output_ratio": 0.0},
                 "cost_percentiles": {"p50": 0.0, "p90": 0.0, "p95": 0.0},
+                "unpriced_tasks": 0, "cost_known": True,
             }
 
         df = pd.DataFrame(self._usage_log)
+        unpriced = int((~df["priced"]).sum()) if "priced" in df else 0
 
         total_input = int(df["input_tokens"].sum())
         total_output = int(df["output_tokens"].sum())
@@ -2033,7 +2050,10 @@ class TokenEconomyTracker(BaseTracker):
                 "input_ratio": round(total_input / total_tokens, 3) if total_tokens > 0 else 0,
                 "output_ratio": round(total_output / total_tokens, 3) if total_tokens > 0 else 0
             },
-            "cost_percentiles": self._compute_cost_percentiles(df)
+            "cost_percentiles": self._compute_cost_percentiles(df),
+            # v1.2.2: tasks priced "unknown" — not costed. cost_known False = no task had a price.
+            "unpriced_tasks": unpriced,
+            "cost_known": unpriced < len(df),
         }
 
     def _compute_cost_percentiles(self, df: pd.DataFrame) -> dict[str, float]:

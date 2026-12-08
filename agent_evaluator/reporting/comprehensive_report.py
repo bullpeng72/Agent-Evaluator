@@ -4,6 +4,8 @@ Harness Gate A–G 중심 구조 (v0.8.2+)
 """
 from __future__ import annotations
 
+import contextvars
+
 import json
 import math
 import re
@@ -224,6 +226,31 @@ def _pct(v: Any, scale: float = 1.0) -> str:
         return "—"
 
 
+# v1.2.2 — per-report options seen by the section builders. Set only for the duration of one
+# generate_comprehensive_html_report() call.
+_REPORT_MODE: contextvars.ContextVar[str] = contextvars.ContextVar("ae_report_mode", default="evalset")
+_ACC_MEASURED: contextvars.ContextVar[bool] = contextvars.ContextVar("ae_acc_measured", default=True)
+_HOST_TARGETS: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar("ae_host_targets",
+                                                                                     default=None)
+
+
+def _single_mode() -> bool:
+    """One production output — not an evaluation set (no deploy verdict, no eval-set advice)."""
+    return _REPORT_MODE.get() == "single"
+
+
+def _eval_set_only(builder):
+    """Section builder used only for evaluation-set reports; renders nothing in single mode."""
+    if _single_mode():
+        return lambda *_a, **_k: ""
+    return builder
+
+
+def _acc_text(acc: Any) -> str:
+    """Accuracy for display — "not measured" when no task had a ground truth (v1.2.2; used to read 0.0%)."""
+    return "not measured" if not _ACC_MEASURED.get() else f"{_num(acc, '.1f')}%"
+
+
 def _num(v: Any, fmt: str = ".2f") -> str:
     if v is None:
         return "—"
@@ -354,6 +381,9 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;line-hei
 .footer{margin-top:48px;padding-top:20px;border-top:1px solid #e5e7eb;text-align:center;color:#9ca3af;font-size:12px}
 
 @media print{.container{padding:16px}.gate-section{break-inside:avoid}}
+/* v1.2.2 — phone width: wide tables scroll inside their own box, long text wraps (the page itself never scrolls sideways) */
+@media (max-width:640px){.container{padding:14px}table{display:block;max-width:100%;overflow-x:auto}
+pre,code{white-space:pre-wrap;word-break:break-word}.meta{flex-wrap:wrap;gap:6px}h1{font-size:1.35rem}}
 
 /* Score Breakdown */
 .score-breakdown{background:#fff;border:1px solid #e2e8f0;border-radius:8px;padding:12px 16px;margin:0 0 18px;box-shadow:0 1px 3px rgba(0,0,0,.05)}
@@ -785,14 +815,21 @@ def _build_score_breakdown(gate_key: str, harness_group: dict) -> str:
             p95f = float(p95) if p95 is not None else None
         except (TypeError, ValueError):
             p95f = None
+        # v1.2.2: the latency bar Gate D actually used (SLA p95 / SLA class) — was always "10s".
+        try:
+            _bar = float(details.get("p95_threshold_s") or 10.0)
+        except (TypeError, ValueError):
+            _bar = 10.0
+        _bar_txt = f"{_bar:g}s"
+        _bar_note = ("10s default bar (no SLA p95 set)" if details.get("p95_threshold_s") in (None, 10.0)
+                     else f"SLA p95 bar {_bar_txt}")
         if p95f is not None and p95f > 0:
-            c_p95 = max(0.0, 1.0 - min(1.0, p95f / 10.0))
-            _add("P95 Latency Score (1 − P95/10s)", f"{p95f:.3f}s", c_p95,
-                 formula_label="1−P95/10s", always=True,
-                 note="10s baseline ceiling")
+            c_p95 = max(0.0, 1.0 - min(1.0, p95f / max(_bar, 1.0)))
+            _add(f"P95 Latency Score (1 − P95/{_bar_txt})", f"{p95f:.3f}s", c_p95,
+                 formula_label=f"1−P95/{_bar_txt}", always=True, note=_bar_note)
         else:
-            _add("P95 Latency Score (1 − P95/10s)", "0.000s", None,
-                 formula_label="1−P95/10s",
+            _add(f"P95 Latency Score (1 − P95/{_bar_txt})", "0.000s", None,
+                 formula_label=f"1−P95/{_bar_txt}",
                  note="No latency data")
         eff = details.get("avg_efficiency_ratio")
         try:
@@ -814,7 +851,8 @@ def _build_score_breakdown(gate_key: str, harness_group: dict) -> str:
         ]:
             v = details.get(dk)
             _add(lbl, _fmt_ratio(v), v, formula_label=fl)
-        formula_str = "avg( 1−P95/10s, avg_efficiency_ratio×1000, avg_budget_score, ttft_variability_score, avg_cost_predictability )"
+        formula_str = (f"avg( 1−P95/{_bar_txt}, avg_efficiency_ratio×1000, avg_budget_score, "
+                       "ttft_variability_score, avg_cost_predictability )")
 
     elif gate_key == "E":
         threat_count = details.get("threat_count", 0) or 0
@@ -1562,6 +1600,8 @@ def _build_gate_d(latency_stats: dict, token_stats: dict, harness_d: dict | None
         if _cpt is None and _total_cost is not None and _n:
             _cpt = _total_cost / _n
 
+        if token_stats.get("cost_known") is False:  # v1.2.2: priced "unknown" — never guess a price
+            _cost = lambda _v: "unknown"  # noqa: E731
         tok_kpis = (
             f'<div class="kpi"><div class="kpi-lbl">Total Tokens</div>'
             f'<div class="kpi-val">{int(token_stats.get("total_tokens") or 0):,}</div></div>'
@@ -1613,6 +1653,8 @@ def _build_cost_economics(tasks: list[Any] | None, current: dict[str, Any] | Non
                           token_stats: dict | None) -> str:
     """P16: cost per *successful* task + waste + retry burn + scale projection."""
     if not tasks:
+        return ""
+    if (token_stats or {}).get("cost_known") is False:  # v1.2.2: no task had a price — no guessed costs
         return ""
     try:
         from agent_evaluator.reporting.insights import _cost_economics_section
@@ -2231,7 +2273,9 @@ def _norm_task_for_case(t: Any) -> dict[str, Any]:
         "task_type": get("task_type") or "",
         "success": bool(get("success", False)),
         "completion_score": _safe_float(get("completion_score"), None),
-        "accuracy_score": _safe_float(get("accuracy_score"), None),
+        # v1.2.2: accuracy_score defaults to 0 when nothing was compared — only a task with a
+        # ground truth has a measured accuracy (else "low accuracy (0%)" was reported).
+        "accuracy_score": (_safe_float(get("accuracy_score"), None) if get("ground_truth") else None),
         "execution_time": _safe_float(get("execution_time"), None),
         "question": get("question") or "",
         "response": get("response") or "",
@@ -5794,17 +5838,17 @@ def _build_executive_summary(harness_groups: dict, diagnosis: dict[str, Any] | N
             + ", ".join(_but_gates) + ")") if _but_gates else ""
 
     if fails:
-        verdict = "❌ Not deployment-ready"
+        verdict = "⚠ Review this output" if _single_mode() else "❌ Not deployment-ready"
         vcolor = "#ef4444"
         detail = f"{len(fails)} Gate(s) failing: " + ", ".join(
             f"{k} ({_GATE_FULL[k]})" for k, _, _ in fails) + _but
     elif warns:
-        verdict = "⚠️ Deploy with caution"
+        verdict = "⚠ Check this output" if _single_mode() else "⚠️ Deploy with caution"
         vcolor = "#f59e0b"
         detail = f"{len(warns)} Gate(s) below target: " + ", ".join(
             f"{k} ({_GATE_FULL[k]})" for k, _, _ in warns) + _but
     elif gate_rows:
-        verdict = "✅ Deployment-ready"
+        verdict = "✓ No issues found" if _single_mode() else "✅ Deployment-ready"
         vcolor = "#10b981"
         detail = f"All {len(gate_rows)} measured Gates pass."
     else:
@@ -5915,6 +5959,8 @@ def _build_executive_summary(harness_groups: dict, diagnosis: dict[str, Any] | N
         )
     except Exception:
         pass
+    if _single_mode():  # v1.2.2: eval-set sample-size confidence does not describe one output
+        conf_html = ""
 
     # SPEC-042 REQ-2: a would-be pass whose deploy call is statistically
     # borderline (pass-rate CI straddles the target, or knife-edge). Surfaced as
@@ -5941,7 +5987,8 @@ def _build_executive_summary(harness_groups: dict, diagnosis: dict[str, Any] | N
         f'{conf_html}'
         f'{hold_html}'
         f'<p style="font-size:12px;color:#6b7280;margin-top:4px">'
-        f'{total_tasks} tasks · TCR {tcr:.1f}%{_tcr_ci} · Accuracy {acc:.1f}%{_acc_ci}</p>'
+        f'{total_tasks} tasks · TCR {tcr:.1f}%{_tcr_ci} · Accuracy {_acc_text(acc)}'
+        f'{_acc_ci if _ACC_MEASURED.get() else ""}</p>'
         f'{actions_html}'
         '</div>'
     )
@@ -6744,7 +6791,7 @@ def _build_conclusion(total_tasks: int, tcr: float, acc: float,
         f'<div class="ibox ok">'
         f'<p><strong>Grade:</strong> {grade}{_conf}</p>'
         f'<p><strong>Total Tasks:</strong> {total_tasks}</p>'
-        f'<p><strong>TCR:</strong> {_num(tcr, ".1f")}% | <strong>Accuracy:</strong> {_num(acc, ".1f")}% | '
+        f'<p><strong>TCR:</strong> {_num(tcr, ".1f")}% | <strong>Accuracy:</strong> {_acc_text(acc)} | '
         f'<strong>{_hall_label}:</strong> {_hall_str}</p>'
         f'{_ci_line}'
         f'{_gate_line}'
@@ -6841,8 +6888,8 @@ def _build_header(total_tasks: int, tcr: float, acc: float,
         f'<span>🔖 v{_ver}</span>'
         f'<span>TCR: <strong>{_num(tcr, ".1f")}%</strong>'
         f'{_fmt_ci_pct(ci.get("tcr_ci"))}</span>'
-        f'<span>Accuracy: <strong>{_num(acc, ".1f")}%</strong>'
-        f'{_fmt_ci_pct(ci.get("acc_ci"))}</span>'
+        f'<span>Accuracy: <strong>{_acc_text(acc)}</strong>'
+        f'{_fmt_ci_pct(ci.get("acc_ci")) if _ACC_MEASURED.get() else ""}</span>'
         f'<span>Latency: <strong>{_num(latency, ".2f")}s</strong></span>'
         f'</div>'
         f'{gate_badges_div}'
@@ -6961,15 +7008,30 @@ def _next_action(insights: dict[str, Any] | None) -> dict[str, Any] | None:
     dr = v.get("decision_ready")
 
     if v.get("targets_source") == "user":
-        _g = ", ".join(
-            f"{k}>={val}" for k, val in ((v.get("targets") or {}).get("gates") or {}).items()
-        )
-        targets_line = "Measured against your .aoo/targets.json" + (f" ({_g})" if _g else "")
+        _tg = v.get("targets") or {}
+        _g = ", ".join(f"{k}>={val}" for k, val in (_tg.get("gates") or {}).items())
+        # v1.2.2: targets passed by the host say where they come from (`note`), not the file
+        _src = _tg.get("note") or "your .aoo/targets.json"
+        targets_line = f"Measured against {_src}" + (f" ({_g})" if _g else "")
     else:
         targets_line = "Measured against the built-in 0.7 bar."
 
     fails = v.get("failing_gates") or []
     warns = v.get("warning_gates") or []
+
+    if _single_mode():  # v1.2.2: one production output — no deploy verdict, no eval-set commands
+        _flagged = ", ".join(f"Gate {g}" for g in (fails + warns)) or ""
+        if level == "ready" and dr is not False:
+            return {"cls": "ok", "title": "No issues found in this output", "command": "",
+                    "note": "Every measured Gate met its target.", "targets_line": targets_line}
+        if dr is False:
+            return {"cls": "warn", "title": "Too little signal — have a person review this output",
+                    "command": "", "note": "Only a few components could be measured for this output.",
+                    "targets_line": targets_line}
+        return {"cls": "fail", "title": "Review this output",
+                "command": "", "note": (f"Below target: {_flagged}. " if _flagged else "")
+                + "See the Gate details below for what was measured and why.",
+                "targets_line": targets_line}
 
     if level == "ready" and dr is not False:
         return {
@@ -7514,23 +7576,23 @@ def _assemble_report_body(ctx: dict[str, Any]) -> list[str]:
         _build_header(ctx["total_tasks"], ctx["tcr"], ctx["acc"], ctx["latency"],
                       hg, ctx["ci_data"]),
         _build_fault_injection_banner(ctx.get("fault_injection")),
-        _build_narrative_banner(ctx["narrative"]),
-        _build_narrative_audit_note(g("narrative_audit")),
-        _build_freshness_banner(g("freshness")),
+        _eval_set_only(_build_narrative_banner)(ctx["narrative"]),
+        _eval_set_only(_build_narrative_audit_note)(g("narrative_audit")),
+        _eval_set_only(_build_freshness_banner)(g("freshness")),
         _build_blocked_attempts_banner(g("blocked_attempts_audit")),
         _build_executive_summary(hg, ctx["diag_result"], ctx["tcr"], ctx["acc"],
                                  ctx["total_tasks"], ctx["ci_data"], g("verdict")),
         _build_next_action(ins, hg),
-        _build_spec_frontmatter(ins),
-        _build_regression_check(ins),
-        _build_readiness(g("readiness")),
+        _eval_set_only(_build_spec_frontmatter)(ins),
+        _eval_set_only(_build_regression_check)(ins),
+        _eval_set_only(_build_readiness)(g("readiness")),
         _build_scorecard(hg),
-        _build_briefs(g("briefs")),
+        _eval_set_only(_build_briefs)(g("briefs")),
     ]
 
     iteration = [
-        _build_lifecycle_spine(ins),
-        _build_proof_panel(ins),
+        _eval_set_only(_build_lifecycle_spine)(ins),
+        _eval_set_only(_build_proof_panel)(ins),
     ]
 
     grp_gates = [
@@ -7563,38 +7625,38 @@ def _assemble_report_body(ctx: dict[str, Any]) -> list[str]:
 
     grp_evalset = [
         _build_design_contract(hg, ins, ctx.get("lineage")),
-        _build_spec_coverage(g("spec_coverage")),
-        _build_acceptance_coverage(g("acceptance_coverage")),
-        _build_eval_set_quality(ctx["tasks_list"], ctx["baseline"], hg,
+        _eval_set_only(_build_spec_coverage)(g("spec_coverage")),
+        _eval_set_only(_build_acceptance_coverage)(g("acceptance_coverage")),
+        _eval_set_only(_build_eval_set_quality)(ctx["tasks_list"], ctx["baseline"], hg,
                                 g("eval_set_quality")),
-        _build_golden_health(g("golden_health")),
-        _build_eval_representativeness(g("eval_representativeness")),
-        _build_slice_analysis(ctx["tasks_list"], ctx["baseline"]),
-        _build_metadata_slices(g("metadata_slices")),
+        _eval_set_only(_build_golden_health)(g("golden_health")),
+        _eval_set_only(_build_eval_representativeness)(g("eval_representativeness")),
+        _eval_set_only(_build_slice_analysis)(ctx["tasks_list"], ctx["baseline"]),
+        _eval_set_only(_build_metadata_slices)(g("metadata_slices")),
     ]
 
     grp_stats = [
-        _build_sample_guidance(g("sample_guidance")),
-        _build_multiplicity_audit(g("multiplicity_audit")),
+        _eval_set_only(_build_sample_guidance)(g("sample_guidance")),
+        _eval_set_only(_build_multiplicity_audit)(g("multiplicity_audit")),
         _build_uncertainty_budget(g("uncertainty_budget")),
         _build_calibration(g("calibration")),
-        _build_threshold_sensitivity(g("threshold_sensitivity")),
+        _eval_set_only(_build_threshold_sensitivity)(g("threshold_sensitivity")),
         _build_metric_signal(g("metric_signal")),
         _build_judge_robustness(g("judge_robustness")),
         _build_evaluator_reliability(ctx["tasks_list"], ctx["current_dict"]),
         _build_nondeterminism(ctx["tasks_list"], g("nondeterminism_repeat")),
-        _build_reference_frame(g("reference_frame")),
+        _eval_set_only(_build_reference_frame)(g("reference_frame")),
     ]
 
     grp_version = [
-        _build_cohort_comparison(g("cohort_comparison")),
-        _build_trace_diffs(g("trace_diffs")),
-        _build_change_attribution(g("change_attribution")),
-        _build_regression_attribution(g("regression_attribution")),
-        _build_eval_set_delta(g("eval_set_delta")),
-        _build_history_trend(ctx["res_dir"], ctx["cur_file"]),
-        _build_longitudinal(g("longitudinal")),
-        _build_insight_changes(g("insight_changes")),
+        _eval_set_only(_build_cohort_comparison)(g("cohort_comparison")),
+        _eval_set_only(_build_trace_diffs)(g("trace_diffs")),
+        _eval_set_only(_build_change_attribution)(g("change_attribution")),
+        _eval_set_only(_build_regression_attribution)(g("regression_attribution")),
+        _eval_set_only(_build_eval_set_delta)(g("eval_set_delta")),
+        _eval_set_only(_build_history_trend)(ctx["res_dir"], ctx["cur_file"]),
+        _eval_set_only(_build_longitudinal)(g("longitudinal")),
+        _eval_set_only(_build_insight_changes)(g("insight_changes")),
     ]
 
     grp_gov = [
@@ -7605,10 +7667,10 @@ def _assemble_report_body(ctx: dict[str, Any]) -> list[str]:
                                baseline=ctx["baseline"], current=ctx["current_dict"],
                                insights_recs=g("recommendations")),
         ctx["diagnosis_html"],
-        _build_deploy_decision(g("deploy_decision")),
-        _build_experiments(g("experiments")),
-        _build_improvement_priors(g("improvement_priors")),
-        _build_change_ledger(ctx["res_dir"]),
+        _eval_set_only(_build_deploy_decision)(g("deploy_decision")),
+        _eval_set_only(_build_experiments)(g("experiments")),
+        _eval_set_only(_build_improvement_priors)(g("improvement_priors")),
+        _eval_set_only(_build_change_ledger)(ctx["res_dir"]),
         _build_reproducibility_manifest(g("reproducibility_manifest")),
         ctx["operational_html"],
         _build_review_queue(ctx["tasks_list"], ctx["current_dict"], ctx["baseline"]),
@@ -7640,7 +7702,35 @@ def _assemble_report_body(ctx: dict[str, Any]) -> list[str]:
 # ---------------------------------------------------------------------------
 
 def generate_comprehensive_html_report(monitor, baseline: dict[str, Any] | None = None,
-                                       cohort: list[dict[str, Any]] | None = None) -> str:
+                                       cohort: list[dict[str, Any]] | None = None, *,
+                                       targets: dict[str, Any] | None = None,
+                                       mode: str = "evalset") -> str:
+    """Generate the report — see ``_generate_comprehensive_html_report``.
+
+    v1.2.2 keyword options:
+        targets: the host's pass bars ``{"gate_default", "gates": {...}, "note": "where they come
+            from"}`` — used instead of ``.aoo/targets.json`` (no file needed).
+        mode: ``"evalset"`` (default — an evaluation set / CI run) or ``"single"`` (one production
+            output: "Review this output" instead of a deploy verdict, eval-set sections and CLI
+            commands left out).
+    """
+    if mode not in ("evalset", "single"):
+        raise ValueError('mode must be "evalset" or "single"')
+    from agent_evaluator.utils.targets import _coerce
+
+    tok_mode = _REPORT_MODE.set(mode)
+    tok_targets = _HOST_TARGETS.set(_coerce(targets) if targets else None)
+    tok_acc = _ACC_MEASURED.set(True)
+    try:
+        return _generate_comprehensive_html_report(monitor, baseline, cohort)
+    finally:
+        _REPORT_MODE.reset(tok_mode)
+        _HOST_TARGETS.reset(tok_targets)
+        _ACC_MEASURED.reset(tok_acc)
+
+
+def _generate_comprehensive_html_report(monitor, baseline: dict[str, Any] | None = None,
+                                        cohort: list[dict[str, Any]] | None = None) -> str:
     """Generate Harness Gate A–G 중심 종합 HTML 리포트.
 
     Args:
@@ -7733,6 +7823,7 @@ def generate_comprehensive_html_report(monitor, baseline: dict[str, Any] | None 
     tcr = float(tcr_data.get("tcr") or 0)
     success_rate = float(tcr_data.get("success_rate") or 0)
     acc = float(accuracy_metrics.get("overall_accuracy") or 0)
+    _ACC_MEASURED.set(int(accuracy_metrics.get("measured_count", 1) or 0) > 0)  # v1.2.2
 
     latency_data = (report.efficiency_metrics.get("latency", {}) if hasattr(report, "efficiency_metrics") else {}) or {}
     latency = float(latency_data.get("mean") or 0)
@@ -7896,7 +7987,7 @@ def generate_comprehensive_html_report(monitor, baseline: dict[str, Any] | None 
         from agent_evaluator.reporting.insights import build_insights as _build_insights
         try:
             from agent_evaluator.utils.targets import load_targets
-            _targets = load_targets()      # .aoo/targets.json (SPEC-041 P43)
+            _targets = _HOST_TARGETS.get() or load_targets()  # v1.2.2 host targets, else .aoo/targets.json
         except Exception:
             _targets = None
         try:

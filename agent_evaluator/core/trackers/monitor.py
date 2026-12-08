@@ -424,6 +424,15 @@ class PerformanceMonitor:
         # (picked from the recorded tasks at report time). See agent_evaluator.profiles.
         # Explicit arguments (not_applicable_gates, gate_a_tcr_mode, judge_criteria) win.
         profile: Any = None,
+        # v1.2.2: host hooks run at the start of record_task —
+        # fn(task_result, options) -> task_result.
+        # `options` holds the record_task keyword options (ground_truth, context, expected_elements)
+        # and may be edited. Use agent_evaluator.task_transforms to adjust the frozen TaskResult.
+        pre_record: list[Callable[[Any, dict[str, Any]], Any]] | None = None,
+        # v1.2.2: whether Gate C (Reliability) also counts SLA breaches. Gate D already scores
+        # latency; a host that shows both Gates can set False so one slow answer is not reported
+        # twice (C then measures completion and the reliability components only).
+        gate_c_include_sla: bool = True,
     ):
         """
         Initialize Performance Monitor
@@ -639,6 +648,8 @@ class PerformanceMonitor:
         for _gid, _why in (not_applicable_gates or {}).items():  # explicit — overrides the profile
             self.set_gate_not_applicable(_gid, _why)
         self._gate_c_tcr_weight = max(0.0, min(1.0, float(gate_c_tcr_weight)))
+        self._gate_c_include_sla = bool(gate_c_include_sla)
+        self._pre_record: list[Callable[[Any, dict[str, Any]], Any]] = list(pre_record or [])
         self._gate_b_loop_weight = max(0.0, min(1.0, float(gate_b_loop_weight)))
         # SPEC-002: 전 Gate 공통 최소 표본 가드 기본값
         self._min_samples_default = max(1, int(min_samples_default))
@@ -1892,6 +1903,18 @@ class PerformanceMonitor:
             )
             monitor.record_task(task)
         """
+        # v1.2.2: host pre-record hooks (see `pre_record`) — official extension point instead of
+        # replacing record_task.
+        if self._pre_record:
+            _opts: dict[str, Any] = {"ground_truth": ground_truth, "context": context,
+                                     "expected_elements": expected_elements}
+            for _hook in self._pre_record:
+                _changed = _hook(task_result, _opts)
+                if _changed is not None:
+                    task_result = _changed
+            ground_truth = _opts.get("ground_truth")
+            context = _opts.get("context")
+            expected_elements = _opts.get("expected_elements")
         # Deprecation warnings for parameters that duplicate TaskResult fields
         # These params will be removed in v0.8.0 — migrate to TaskResult fields.
         if request is not None:
@@ -2039,6 +2062,8 @@ class PerformanceMonitor:
                     task_result.task_type,
                     model=str(task_result.tokens_used.get("model", "default")),  # DQ-150
                     framework=task_result.framework or "native",  # G2: 프레임워크별 비용 집계
+                    # v1.2.2: per-task price or "unknown"
+                    pricing=(task_result.extra or {}).get("pricing"),
                 )
             
             # Tool calls
@@ -3648,6 +3673,10 @@ class PerformanceMonitor:
 
         return report
 
+    def add_pre_record(self, hook: Callable[[Any, dict[str, Any]], Any]) -> None:
+        """Add a pre-record hook (v1.2.2) — same contract as the ``pre_record`` argument."""
+        self._pre_record.append(hook)
+
     def set_gate_not_applicable(self, gate_id: str, reason: str) -> None:
         """Declare that a Gate does not apply to this monitor's runs (v1.2).
 
@@ -3891,6 +3920,7 @@ class PerformanceMonitor:
                 tasks, self.hallucination_detector, _tcr_tracker_for_gates,
                 self._gate_c_tcr_weight, self._min_samples_default, _sla_shared,
                 shared_running=_c_shared, retry_consistency_shared=_c_retry_shared,
+                include_sla=getattr(self, "_gate_c_include_sla", True),
             )
 
         _c_result = _isolated("C", "Reliability", _compute_c)

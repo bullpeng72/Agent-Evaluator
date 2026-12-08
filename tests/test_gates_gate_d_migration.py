@@ -134,7 +134,7 @@ class TestGateDMigrationEquivalence:
         assert report.extra_metrics is not None
         details = report.extra_metrics["harness_groups"]["D"]["details"]
         assert set(details.keys()) == {
-            "p95_latency_s", "avg_efficiency_calibrated_score", "avg_efficiency_ratio",
+            "p95_latency_s", "p95_threshold_s", "avg_efficiency_calibrated_score", "avg_efficiency_ratio",
             "avg_budget_score", "ttft_variability_score", "ttft_stddev_ms",
             "ttft_p50_ms", "ttft_p95_ms", "avg_cost_predictability",
             "insufficient_data_warnings",

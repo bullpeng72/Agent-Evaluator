@@ -73,9 +73,10 @@ class TestFailureCasesSection:
         assert ">ok<" not in html
 
     def test_low_scorers_shown_when_no_failures(self):
+        # v1.2.2: accuracy counts only for a task that had a ground truth
         tasks = [
-            _mk("lo", success=True, comp=0.6, acc=0.55),
-            _mk("hi", success=True, comp=0.95, acc=0.95),
+            _mk("lo", success=True, comp=0.6, acc=0.55, gt="expected"),
+            _mk("hi", success=True, comp=0.95, acc=0.95, gt="expected"),
         ]
         html = _build_failure_cases(tasks)
         assert "Lowest-scoring Cases" in html

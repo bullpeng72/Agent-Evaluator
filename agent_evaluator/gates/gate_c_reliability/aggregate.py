@@ -137,8 +137,13 @@ def compute(
     sla_shared: dict[str, Any],
     shared_running: dict[str, Any] | None = None,
     retry_consistency_shared: dict[str, Any] | None = None,
+    include_sla: bool = True,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Gate C(신뢰성) 점수를 집계한다.
+
+    ``include_sla``(v1.2.2) — False면 SLA 위반률을 C 점수에 넣지 않는다(지연은 Gate D가
+    잰다 — 한 번의 응답 지연이 C·D 두 Gate에서 두 번 깎이지 않게).
+    세부값 ``sla_breach_rate``는 그대로 남긴다.
 
     Args:
         tasks: 기록된 TaskResult 리스트.
@@ -190,7 +195,7 @@ def compute(
     _sla_breach_count = sla_shared["sla_breach_count"]
     _sla_breach_rate = sla_shared["sla_breach_rate"]
     _sla_warning = sla_shared["sla_warning"]
-    if _sla_breach_rate is not None:
+    if _sla_breach_rate is not None and include_sla:
         _rel_vals.append(min(1.0, max(0.0, 1.0 - _sla_breach_rate)))
 
     if shared_running is not None:

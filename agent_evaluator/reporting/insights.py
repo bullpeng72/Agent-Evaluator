@@ -108,7 +108,7 @@ def _task_reason(t: dict[str, Any]) -> str:
         return f"error: {errs[0]}"
     bits = []
     comp = _safe_float(t.get("completion_score"))
-    acc = _safe_float(t.get("accuracy_score"))
+    acc = _safe_float(t.get("accuracy_score")) if t.get("ground_truth") else None  # v1.2.2: measured only
     if comp is not None and comp < 0.75:
         bits.append(f"incomplete ({comp * 100:.0f}%)")
     if acc is not None and acc < 0.7:
@@ -893,6 +893,12 @@ def _task_token_cost(t: dict[str, Any], p_in: float | None, p_out: float | None)
     extra = t.get("extra")
     if isinstance(extra, dict) and isinstance(extra.get("cost_usd"), (int, float)):
         return float(extra["cost_usd"])
+    # v1.2.2: the task's own price (task_transforms.with_pricing) — "unknown" is never costed
+    own = extra.get("pricing") if isinstance(extra, dict) else None
+    if own == "unknown":
+        return None
+    if isinstance(own, dict):
+        p_in, p_out = _safe_float(own.get("input")), _safe_float(own.get("output"))
     tu = t.get("tokens_used")
     if isinstance(tu, dict) and p_in is not None:
         i = _safe_float(tu.get("input"), 0.0) or 0.0
@@ -907,6 +913,9 @@ def _cost_economics_section(
 ) -> dict[str, Any] | None:
     if not tasks:
         return None
+    _em0 = (current.get("efficiency_metrics") or {}) if isinstance(current, dict) else {}
+    if isinstance(_em0.get("tokens"), dict) and _em0["tokens"].get("cost_known") is False:
+        return None  # v1.2.2: no task had a price — no cost projection from a guessed default
     pricing = (current.get("pricing") or {}) if isinstance(current, dict) else {}
     p_in = _safe_float(pricing.get("input"))
     p_out = _safe_float(pricing.get("output"))
