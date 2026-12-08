@@ -4053,6 +4053,11 @@ class PerformanceMonitor:
                     groups[_gid] = _na_group(_cur.get("name") or _gid, _why, _cur.get("details"))
 
         groups["overall"] = assemble_overall(groups)
+        if getattr(self, "_output_checks", False):
+            # v1.3.1: output checks change how Gate A is scored — mark the rules so results scored
+            # with and without them are never compared as if they were the same
+            _rules = groups["overall"]["scoring_version"]
+            groups["overall"]["scoring_version"] = f"{_rules}+output_checks"
         if _profile_used is not None:
             groups["overall"]["profile"] = {"name": _profile_used.name, "auto": self._profile_auto}
         return groups

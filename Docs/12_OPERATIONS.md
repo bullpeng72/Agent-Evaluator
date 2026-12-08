@@ -2,7 +2,7 @@
 
 Installation · Docker · per-environment configuration · performance tuning · troubleshooting.
 
-**v1.3.0 | Python 3.8+**
+**v1.3.1 | Python 3.8+**
 
 ---
 

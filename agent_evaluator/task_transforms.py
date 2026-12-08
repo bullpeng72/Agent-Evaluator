@@ -100,6 +100,18 @@ def with_pricing(task: Any, pricing: dict[str, float] | str) -> Any:
     return _copy(task, extra=extra)
 
 
+def with_output_model(task: Any, model: str | None) -> Any:
+    """v1.3.1 — record which model wrote this output (``extra["output_model"]``).
+
+    When it is also the LLM judge's model the single-output report warns about self-preference.
+    ``None`` keeps the task."""
+    if not model:
+        return task
+    extra = _extra(task)
+    extra["output_model"] = str(model)
+    return _copy(task, extra=extra)
+
+
 def check_output(
     task: Any, options: dict[str, Any] | None = None, *, request: str | None = None
 ) -> Any:
@@ -161,6 +173,7 @@ __all__ = [
     "UNKNOWN_PRICING",
     "check_output",
     "with_outcome",
+    "with_output_model",
     "with_pricing",
     "with_scoring_text",
     "with_sla_class",

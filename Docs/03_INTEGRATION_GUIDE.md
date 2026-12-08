@@ -2,7 +2,7 @@
 
 The full decorator API reference · 24 framework integrations · comparison with other evaluation tools.
 
-**v1.3.0 | Python 3.8+**
+**v1.3.1 | Python 3.8+**
 
 ---
 
@@ -619,6 +619,9 @@ uses these official extension points instead of patching the monitor:
 | Check that a result was delivered | `PerformanceMonitor(output_checks=True)` — empty / loop / work notes / cut-off HTML / off-topic / figures contradicting `context` → verified Gate A failure; HTML scored on visible text; slide / line / table requests checked (1.3.0) |
 | Short follow-up messages | `output_signals.effective_request(current, earlier_newest_first)` (1.3.0) |
 | One "what to check" list for a UI | `findings.output_findings(harness_groups, monitor.tasks, targets)` and `findings.not_measured(harness_groups)` (1.3.0) |
+| Which model wrote the output | `task_transforms.with_output_model(task, model)` — the single-output report warns when the LLM judge is the same model (1.3.1) |
+| Do the warnings match people's decisions? | `outcomes.finding_accuracy([OutcomeLabel(run_id, "pass"/"fail", findings=[codes])])` — false-warning rate, missed-problem rate, per-code precision (1.3.1) |
+| An agent / pipeline scorecard | `scorecard.scorecard([EvalRecord(run_id, gates, scoring_version, at, tcr)])` — measured-only averages, pass rate with 95% interval, trend (1.3.1) |
 | A report for one output | `generate_comprehensive_html_report(monitor, mode="single", targets={...})` — no deploy verdict or eval-set sections; "What to check" card (1.2.2 / 1.3.0) |
 
 ```python

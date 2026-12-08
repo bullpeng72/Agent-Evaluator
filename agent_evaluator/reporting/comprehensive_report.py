@@ -232,6 +232,9 @@ _REPORT_MODE: contextvars.ContextVar[str] = contextvars.ContextVar(
 # v1.3.0: the recorded tasks, for the single-output "What to check" list
 _REPORT_TASKS: contextvars.ContextVar[tuple] = contextvars.ContextVar(
     "ae_report_tasks", default=())
+# v1.3.1: who scored this output — {"judge_model", "execution_model"}
+_REPORT_SCORER: contextvars.ContextVar[dict | None] = contextvars.ContextVar(
+    "ae_report_scorer", default=None)
 _ACC_MEASURED: contextvars.ContextVar[bool] = contextvars.ContextVar(
     "ae_acc_measured", default=True)
 _HOST_TARGETS: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar(
@@ -393,6 +396,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;line-hei
 .findings .fd-ok{color:#2f855a}
 .findings .fd-m{color:#555;font-size:.9em;margin-left:6px}
 .findings .fd-nm{margin-top:8px;color:#555}
+.findings .fd-self{color:#b7791f}
 @media (max-width:640px){.container{padding:14px}table{display:block;max-width:100%;overflow-x:auto}
 pre,code{white-space:pre-wrap;word-break:break-word}.meta{flex-wrap:wrap;gap:6px}h1{font-size:1.35rem}}
 
@@ -6933,6 +6937,23 @@ _EVIDENCE_GROUPS: tuple[tuple[str, str], ...] = (
 )
 
 
+_SINGLE_JS = """<script>
+(function(){
+  function openTo(id){
+    var el = id && document.getElementById(id);
+    for (var n = el; n; n = n.parentElement) { if (n.tagName === "DETAILS") n.open = true; }
+    if (el) el.scrollIntoView();
+  }
+  window.addEventListener("hashchange", function(){ openTo(location.hash.slice(1)); });
+  document.addEventListener("click", function(e){
+    var a = e.target.closest && e.target.closest('a[href^="#"]');
+    if (a) openTo(a.getAttribute("href").slice(1));
+  });
+  if (location.hash) openTo(location.hash.slice(1));
+})();
+</script>"""
+
+
 def _wrap_evidence_group(gid: str, label: str, sections: list[str],
                          *, has_change: bool = False) -> str:
     """One collapsible `<details>` around a purpose-group of evidence sections.
@@ -7102,6 +7123,27 @@ def _build_next_action(insights: dict[str, Any] | None,
     )
 
 
+def _scoring_line(harness_groups: dict[str, Any] | None) -> str:
+    """v1.3.1 — which SDK, scoring rules and judge scored this output; warns when the judge model
+    also wrote the output (``model_name`` or a task's ``extra["output_model"]``)."""
+    from agent_evaluator import __version__ as _sdk_version
+
+    scorer = _REPORT_SCORER.get() or {}
+    judge = scorer.get("judge_model")
+    writers = {str(m) for m in [scorer.get("execution_model")] + [
+        (getattr(t, "extra", None) or {}).get("output_model") for t in _REPORT_TASKS.get()] if m}
+    version = ((harness_groups or {}).get("overall") or {}).get("scoring_version")
+    bits = [f"Agent-Evaluator {_esc(_sdk_version)}"]
+    if version:
+        bits.append(f"scoring rules {_esc(version)}")
+    bits.append(f"LLM judge {_esc(judge)}" if judge else "rule-based checks only (no LLM judge)")
+    warn = ""
+    if judge and judge in writers:
+        warn = ('<p class="fd-self">&#9888; The judge model also wrote this output — it tends to '
+                'favour its own answers. Use a different judge model for independent scoring.</p>')
+    return f'<p class="fd-m fd-scorer">Scored by {" · ".join(bits)}</p>{warn}'
+
+
 def _build_findings(harness_groups: dict[str, Any] | None) -> str:
     """v1.3.0 — single-output mode: one list of what to check (output checks + Gates below target),
     each with what was measured and a link to its section; Gates not measured are listed
@@ -7142,7 +7184,8 @@ def _build_findings(harness_groups: dict[str, Any] | None) -> str:
     nm = "".join(f'<li>Gate {s_["gate"]}: {_esc(s_["reason"] or s_["state"])}</li>'
                  for s_ in skipped)
     return ('<div class="gate-section findings" id="findings"><h2>What to check</h2>'
-            f'<ul class="fd-list">{"".join(items)}</ul>'
+            + _scoring_line(harness_groups)
+            + f'<ul class="fd-list">{"".join(items)}</ul>'
             + (f'<details class="fd-nm"><summary>Not measured for this output '
                f'({len(skipped)})</summary>'
                f'<ul>{nm}</ul></details>' if skipped else "")
@@ -7689,7 +7732,7 @@ def _assemble_report_body(ctx: dict[str, Any]) -> list[str]:
     ]
 
     grp_evalset = [
-        _build_design_contract(hg, ins, ctx.get("lineage")),
+        _eval_set_only(_build_design_contract)(hg, ins, ctx.get("lineage")),
         _eval_set_only(_build_spec_coverage)(g("spec_coverage")),
         _eval_set_only(_build_acceptance_coverage)(g("acceptance_coverage")),
         _eval_set_only(_build_eval_set_quality)(ctx["tasks_list"], ctx["baseline"], hg,
@@ -7703,10 +7746,10 @@ def _assemble_report_body(ctx: dict[str, Any]) -> list[str]:
     grp_stats = [
         _eval_set_only(_build_sample_guidance)(g("sample_guidance")),
         _eval_set_only(_build_multiplicity_audit)(g("multiplicity_audit")),
-        _build_uncertainty_budget(g("uncertainty_budget")),
-        _build_calibration(g("calibration")),
+        _eval_set_only(_build_uncertainty_budget)(g("uncertainty_budget")),
+        _eval_set_only(_build_calibration)(g("calibration")),
         _eval_set_only(_build_threshold_sensitivity)(g("threshold_sensitivity")),
-        _build_metric_signal(g("metric_signal")),
+        _eval_set_only(_build_metric_signal)(g("metric_signal")),
         _build_judge_robustness(g("judge_robustness")),
         _build_evaluator_reliability(ctx["tasks_list"], ctx["current_dict"]),
         _build_nondeterminism(ctx["tasks_list"], g("nondeterminism_repeat")),
@@ -7725,24 +7768,36 @@ def _assemble_report_body(ctx: dict[str, Any]) -> list[str]:
     ]
 
     grp_gov = [
-        _build_recommendations(hg, ctx["tcr"], ctx["acc"], ctx["hall_rate"],
+        _eval_set_only(_build_recommendations)(hg, ctx["tcr"], ctx["acc"], ctx["hall_rate"],
                                ctx["latency"], ctx["quality_metrics"],
                                diagnosis=ctx["diag_result"],
                                recommendation_log_path=ctx["recommendation_log_path"],
                                baseline=ctx["baseline"], current=ctx["current_dict"],
                                insights_recs=g("recommendations")),
-        ctx["diagnosis_html"],
+        "" if _single_mode() else ctx["diagnosis_html"],  # v1.3.1: developer root-cause view
         _eval_set_only(_build_deploy_decision)(g("deploy_decision")),
         _eval_set_only(_build_experiments)(g("experiments")),
         _eval_set_only(_build_improvement_priors)(g("improvement_priors")),
         _eval_set_only(_build_change_ledger)(ctx["res_dir"]),
         _build_reproducibility_manifest(g("reproducibility_manifest")),
         ctx["operational_html"],
-        _build_review_queue(ctx["tasks_list"], ctx["current_dict"], ctx["baseline"]),
+        _eval_set_only(_build_review_queue)(ctx["tasks_list"], ctx["current_dict"],
+                                            ctx["baseline"]),
         _build_security_findings(ctx["ins_input"]),
         _build_blocked_attempts_audit(g("blocked_attempts_audit")),
-        _build_efficiency_opportunities(g("efficiency_opportunities")),
+        _eval_set_only(_build_efficiency_opportunities)(g("efficiency_opportunities")),
     ]
+
+    if _single_mode():
+        # v1.3.1: one output — Gates not measured are listed (with why) in the "What to check" card;
+        # their full sections are left out instead of showing empty tables.
+        def _measured(gid: str) -> bool:
+            _m = (hg.get(gid) or {}).get("measurement") or {}
+            _scored = (hg.get(gid) or {}).get("score") is not None
+            return _m.get("state") in (None, "measured") and _scored
+
+        _shown = [html_ for gid, html_ in zip("ABCDEFG", grp_gates[:7]) if _measured(gid)]
+        grp_gates = _shown + grp_gates[7:]
 
     parts: list[str] = judgment + iteration
     _grp_map = {
@@ -7755,9 +7810,12 @@ def _assemble_report_body(ctx: dict[str, Any]) -> list[str]:
         # diff mode surfaces the groups that carry baseline movement
         _hc = _has_baseline and gid in ("evgrp-version", "evgrp-failure")
         parts.append(_wrap_evidence_group(gid, glabel, _grp_map[gid], has_change=_hc))
-    parts.append(_build_conclusion(ctx["total_tasks"], ctx["tcr"], ctx["acc"],
-                                   ctx["hall_rate"], hg, ctx["ci_data"]))
-    parts.append(_build_report_js(has_baseline=_has_baseline))
+    # v1.3.1: one output — the findings card already is the conclusion
+    parts.append(_eval_set_only(_build_conclusion)(ctx["total_tasks"], ctx["tcr"], ctx["acc"],
+                                                   ctx["hall_rate"], hg, ctx["ci_data"]))
+    # v1.3.1: one output needs no command copy, diff mode, charts or filters — only opening the
+    # folded section a "details" link points to
+    parts.append(_SINGLE_JS if _single_mode() else _build_report_js(has_baseline=_has_baseline))
     parts.append('</div></body></html>')
     return parts
 
@@ -7787,10 +7845,15 @@ def generate_comprehensive_html_report(monitor, baseline: dict[str, Any] | None 
     tok_targets = _HOST_TARGETS.set(_coerce(targets) if targets else None)
     tok_acc = _ACC_MEASURED.set(True)
     tok_tasks = _REPORT_TASKS.set(tuple(getattr(monitor, "tasks", None) or ()))
+    tok_scorer = _REPORT_SCORER.set({
+        "judge_model": getattr(getattr(monitor, "llm_judge", None), "model", None),
+        "execution_model": getattr(monitor, "model_name", None),
+    })
     try:
         return _generate_comprehensive_html_report(monitor, baseline, cohort)
     finally:
         _REPORT_TASKS.reset(tok_tasks)
+        _REPORT_SCORER.reset(tok_scorer)
         _REPORT_MODE.reset(tok_mode)
         _HOST_TARGETS.reset(tok_targets)
         _ACC_MEASURED.reset(tok_acc)

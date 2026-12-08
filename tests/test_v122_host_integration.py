@@ -6,6 +6,7 @@ wrap ``utils.targets.load_targets`` to get usable results. Each test pins the of
 """
 from __future__ import annotations
 
+import dataclasses
 import json
 import re
 from pathlib import Path
@@ -138,7 +139,10 @@ def _slow(task, options):
 # ---------- report ----------
 
 def test_report_targets_and_single_mode(tmp_path):
-    m = _run(tmp_path, pre_record=[lambda t, o: with_pricing(t, UNKNOWN_PRICING)])
+    # 2 s latency so Gate D (where the cost line lives) is measured — since v1.3.1 single-output
+    # reports leave out the sections of Gates that were not measured
+    m = _run(tmp_path, pre_record=[lambda t, o: with_pricing(dataclasses.replace(t, execution_time=2.0),
+                                                             UNKNOWN_PRICING)])
     single = _text(generate_comprehensive_html_report(
         m, targets={"gate_default": 0.7, "gates": {"G": 0.5}, "note": "the platform criteria"}, mode="single"))
     assert "Measured against the platform criteria (G>=0.5)" in single

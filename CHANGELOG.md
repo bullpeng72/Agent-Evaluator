@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.3.1 (2026-12-08) — learning from people's decisions, agent scorecards, a leaner single-output report
+
+- ✨ **`agent_evaluator.outcomes`** — `finding_accuracy([OutcomeLabel(run_id, human="pass"|"fail", findings=[codes], reason=…)])` compares the "what to check" a person saw with what they decided: **false-warning rate** (approved outputs that carried a warning), **missed-problem rate** (rejected outputs with no warning), kappa, per-code precision and the latest examples. Labels can arrive any time after the evaluation (approval, rejection, edit).
+- ✨ **`agent_evaluator.scorecard`** — `scorecard([EvalRecord(...)])` builds an agent / pipeline card from the host's stored evaluations (no result files): Gate averages over measured runs only, pass rate with a 95% Wilson interval, recent-vs-earlier change, and only the newest scoring rules (others counted as `excluded_other_versions`).
+- ✨ **Who scored it** — `task_transforms.with_output_model(task, model)`; single-output reports show "Scored by Agent-Evaluator x · scoring rules y · LLM judge z" and warn when the judge model also wrote the output (self-preference).
+- 🐛 **Scoring rules are labelled** — with `output_checks=True` the overall `scoring_version` is `"<rules>+output_checks"`, so results scored with and without the checks are never averaged or calibrated together.
+- ⚡ **Leaner single-output report** (`mode="single"`, ~51 KB → ~32 KB): eval-set sections (design contract, uncertainty budget, recommendations, diagnosis, conclusion, review queue, efficiency) are left out, Gates that were not measured appear only in the "What to check" card, and a 0.6 KB script (open the section a link points to) replaces the 8.7 KB eval-set script.
+- ✅ 13 new tests (`tests/test_v131_outcomes_and_report.py`).
+
 ## v1.3.0 (2026-12-08) — production output checks, a "what to check" list and a slide-deck profile
 
 The checks a Korean human/AI work platform ran on its side before handing outputs to the SDK are now part of the SDK, so the host no longer computes completion, visible text, request keywords or slide counts itself. All new behaviour is opt-in; defaults are unchanged.
