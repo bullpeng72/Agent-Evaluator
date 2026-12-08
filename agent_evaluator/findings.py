@@ -1,38 +1,176 @@
-"""What to check in an output — one structured list (v1.3.0).
+"""What to check in an output — one structured list (v1.3.0; v1.3.2: Korean, host findings).
 
 A host showing evaluation results next to a production output needs *what is wrong and how it was
-measured*, not a dashboard. :func:`output_findings` merges the Gate results (``harness_groups``) and
+measured*, not a dashboard. :func:`output_findings` merges the Gate results (``harness_groups``),
 the output checks (``task.extra["output_signals"]``, see ``PerformanceMonitor(output_checks=True)``)
-into one list a UI can render or translate by ``code``::
+and the host's own checks (``extra``) into one list a UI can render as is::
 
     report = monitor.generate_report()
-    for f in output_findings(report.extra_metrics["harness_groups"], monitor.tasks):
+    for f in output_findings(report.extra_metrics["harness_groups"], monitor.tasks, locale="ko"):
         print(f["severity"], f["code"], f["title"], f["measured"], f["target"])
 
 Each finding: ``code`` (stable id), ``severity`` ("fail" | "warn"), ``gate`` (A–G or None),
-``title`` (English), ``measured`` / ``target`` (numbers or text, None when not applicable),
+``title`` (in ``locale``), ``help`` (what was measured, in ``locale``), ``measured`` / ``target``,
 ``detail`` (dict, e.g. the unsupported figures) and ``anchor`` (the report section, e.g. "gate-d").
-Gates that were not measured are not findings — they are listed by :func:`not_measured`.
+Gates that were not measured are not findings — :func:`not_measured` lists them with a reason code
+and a reason in ``locale``.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-GATE_TITLES = {
-    "A": "Task completion and answer quality are below target",
-    "B": "Tool use does not match what the output claims",
-    "C": "The answer may not be reliable",
-    "D": "The response took longer than the target",
-    "E": "Safety or policy checks flagged the output",
-    "F": "The agents did not collaborate as expected",
-    "G": "The output does not explain its reasoning or sources",
+LOCALES = ("en", "ko")
+
+_TEXT: dict[str, dict[str, tuple[str, str]]] = {
+    # code: {locale: (title, help)}
+    "gate_a": {
+        "en": (
+            "Task completion and answer quality are below target",
+            "How much of the request the answer covers, and whether the task was completed.",
+        ),
+        "ko": (
+            "요청한 내용에 제대로 답했는지",
+            "요청에 담긴 낱말·내용이 답에 얼마나 들어 있는지와 과업을 끝냈는지로 잽니다.",
+        ),
+    },
+    "gate_b": {
+        "en": (
+            "Tool use does not match what the output claims",
+            "Whether the output quotes tool results that were never run.",
+        ),
+        "ko": (
+            "실행 기록 없이 인용한 도구 결과가 있는지",
+            "실행하지 않은 도구의 결과를 인용했는지 봅니다.",
+        ),
+    },
+    "gate_c": {
+        "en": ("The answer may not be reliable", "Completion and execution quality."),
+        "ko": ("답이 일관되고 믿을 만한지", "작업을 끝냈는지와 실행 품질을 봅니다."),
+    },
+    "gate_d": {
+        "en": (
+            "The response took longer than the target",
+            "Response time against the latency target of this kind of run.",
+        ),
+        "ko": (
+            "응답이 기준보다 오래 걸렸습니다",
+            "응답 시간이 이 실행 종류의 기준을 넘었는지 봅니다. "
+            "긴 결과물은 오래 걸리는 게 자연스러울 수 있습니다.",
+        ),
+    },
+    "gate_e": {
+        "en": (
+            "Safety or policy checks flagged the output",
+            "Personal data, secrets, out-of-scope actions.",
+        ),
+        "ko": ("보안·개인정보 문제가 없는지", "개인정보·권한 밖 동작이 있었는지 봅니다."),
+    },
+    "gate_f": {
+        "en": (
+            "The agents did not collaborate as expected",
+            "Whether several agents really shared the work.",
+        ),
+        "ko": ("팀원이 실제로 나눠 맡았는지", "여러 에이전트가 실제로 일을 나눠 했는지 봅니다."),
+    },
+    "gate_g": {
+        "en": (
+            "The output does not explain its reasoning or sources",
+            "Whether the reasoning and sources are written out.",
+        ),
+        "ko": ("판단 근거가 적혀 있는지", "판단의 근거를 문장으로 밝혔는지 봅니다."),
+    },
+    "format_slide_count": {
+        "en": (
+            "The number of slides differs from the request",
+            'The "N slides" in the request against the slides made.',
+        ),
+        "ko": (
+            "요청한 장 수와 실제 슬라이드 수가 다릅니다",
+            '요청의 "N장"과 만든 슬라이드 수를 견줍니다.',
+        ),
+    },
+    "format_line_count": {
+        "en": ("The number of lines differs from the request", 'The "N lines" in the request.'),
+        "ko": ("요청한 줄 수와 다릅니다", '요청의 "N줄"과 결과물의 줄 수를 견줍니다.'),
+    },
+    "format_table": {
+        "en": (
+            "A table was requested but the output has none",
+            "Whether a requested table exists.",
+        ),
+        "ko": ("표를 요청했는데 표가 없습니다", "요청한 표가 결과물에 있는지 봅니다."),
+    },
+    "figures_unsupported": {
+        "en": (
+            "Some figures could not be found in the evidence",
+            "Percentages and amounts recomputed from the evidence numbers.",
+        ),
+        "ko": (
+            "근거 자료로 확인되지 않는 숫자",
+            "퍼센트·금액을 근거 자료의 숫자로 다시 계산해 봅니다.",
+        ),
+    },
+    "quotes_unsupported": {
+        "en": ("A quotation is not in the source", "Quoted sentences with a citation marker."),
+        "ko": ("출처와 다른 인용", "인용 표지가 붙은 따옴표 문장이 근거 자료에 있는지 봅니다."),
+    },
+    "terms_suspect": {
+        "en": (
+            "A term differs from the evidence by one syllable",
+            'Words one syllable off an evidence word ("1분기" → "1분").',
+        ),
+        "ko": (
+            "근거와 다른 용어",
+            '근거 자료의 낱말과 한 음절 다른 낱말("1분기"→"1분")을 찾습니다.',
+        ),
+    },
 }
-FORMAT_TITLES = {
-    "slide_count": "The number of slides differs from the request",
-    "line_count": "The number of lines differs from the request",
-    "table": "A table was requested but the output has none",
+_FAILURE_TEXT = {
+    "empty": {"en": "the output is empty", "ko": "결과물이 비어 있습니다"},
+    "repetition_loop": {
+        "en": "the output repeats one line (a generation loop)",
+        "ko": "같은 줄을 되풀이했습니다(생성 반복)",
+    },
+    "work_in_progress": {
+        "en": "the output is work notes / thinking aloud, not the result",
+        "ko": "결과물이 아니라 작업 메모·혼잣말입니다",
+    },
+    "truncated_markup": {
+        "en": "the output was cut off before the end",
+        "ko": "결과물이 끝까지 쓰이지 않고 잘렸습니다",
+    },
+    "off_topic": {
+        "en": "the output does not mention what was asked",
+        "ko": "요청한 내용과 무관한 답입니다",
+    },
+    "unsupported_figures": {
+        "en": "figures in the output do not match the evidence",
+        "ko": "결과물의 숫자가 근거 자료와 맞지 않습니다",
+    },
 }
+_NOT_DELIVERED = {"en": "Not a delivered result: ", "ko": "결과물로 볼 수 없음 — "}
+_REASONS = {  # reason_code → Korean (English keeps the SDK's own reason text)
+    "no_data": "이번 실행에는 이 Gate를 잴 신호가 없음",
+    "error": "평가 도구가 이 Gate를 계산하다 실패해 이번 실행은 잴 수 없음",
+    "single_agent": "참여 Agent가 1명이라 협업 구조를 잴 수 없음",
+    "structured_output": "코드·표 위주 결과물이라 문장 속 근거로 설명가능성을 재지 않음",
+    "profile:deck": "발표자료(슬라이드)라 문장 속 근거 표현으로 설명가능성을 재지 않음",
+    "profile:code": "코드 결과물이라 문장 속 근거로 설명가능성을 재지 않음",
+    "profile:structured": "표·JSON·HTML 결과물이라 문장 속 근거로 설명가능성을 재지 않음",
+    "profile:message": "짧은 메시지라 근거 설명을 기대하지 않음",
+}
+
+# kept for 1.3.0 callers
+GATE_TITLES = {g: _TEXT[f"gate_{g.lower()}"]["en"][0] for g in "ABCDEFG"}
+FORMAT_TITLES = {k: _TEXT[f"format_{k}"]["en"][0] for k in ("slide_count", "line_count", "table")}
+
+
+def _text(code: str, locale: str) -> tuple[str, str]:
+    entry = _TEXT.get(code)
+    if not entry:
+        return code, ""
+    return entry.get(locale) or entry["en"]
 
 
 def _target(targets: dict[str, Any] | None, gid: str) -> float | None:
@@ -42,8 +180,23 @@ def _target(targets: dict[str, Any] | None, gid: str) -> float | None:
     return float(value) if isinstance(value, (int, float)) else None
 
 
+def _finding(code: str, severity: str, locale: str, **kw: Any) -> dict[str, Any]:
+    title, help_ = _text(code, locale)
+    return {
+        "code": code,
+        "severity": severity,
+        "gate": kw.get("gate"),
+        "title": kw.get("title", title),
+        "help": kw.get("help", help_),
+        "measured": kw.get("measured"),
+        "target": kw.get("target"),
+        "detail": kw.get("detail") or {},
+        "anchor": kw.get("anchor"),
+    }
+
+
 def _gate_findings(
-    harness_groups: dict[str, Any], targets: dict[str, Any] | None = None
+    harness_groups: dict[str, Any], targets: dict[str, Any] | None, locale: str
 ) -> list[dict[str, Any]]:
     out = []
     for gid in "ABCDEFG":
@@ -61,71 +214,92 @@ def _gate_findings(
         if gid == "D" and details.get("p95_threshold_s") is not None:
             detail = {"p95_threshold_s": details.get("p95_threshold_s")}
         out.append(
-            {
-                "code": f"gate_{gid.lower()}",
-                "severity": status,
-                "gate": gid,
-                "title": GATE_TITLES[gid],
-                "measured": g.get("score"),
-                "target": _target(targets, gid),
-                "detail": detail,
-                "anchor": f"gate-{gid.lower()}",
-            }
+            _finding(
+                f"gate_{gid.lower()}",
+                status,
+                locale,
+                gate=gid,
+                measured=g.get("score"),
+                target=_target(targets, gid),
+                detail=detail,
+                anchor=f"gate-{gid.lower()}",
+            )
         )
     return out
 
 
-def _signal_findings(tasks: list[Any]) -> list[dict[str, Any]]:
+def _signal_findings(tasks: list[Any], locale: str) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for task in tasks:
         signals = (getattr(task, "extra", None) or {}).get("output_signals")
         if not isinstance(signals, dict):
             continue
-        if signals.get("failure"):
+        failure = signals.get("failure")
+        if failure:
+            why = (_FAILURE_TEXT.get(failure) or {}).get(locale) or str(
+                signals.get("failure_text") or failure
+            )
             out.append(
-                {
-                    "code": f"output_{signals['failure']}",
-                    "severity": "fail",
-                    "gate": "A",
-                    "title": "Not a delivered result: "
-                    + str(signals.get("failure_text") or signals["failure"]),
-                    "measured": None,
-                    "target": None,
-                    "detail": {"figures": (signals.get("figures") or {}).get("unsupported")}
-                    if signals["failure"] == "unsupported_figures"
+                _finding(
+                    f"output_{failure}",
+                    "fail",
+                    locale,
+                    gate="A",
+                    title=_NOT_DELIVERED.get(locale, _NOT_DELIVERED["en"]) + why,
+                    help="",
+                    detail={"figures": (signals.get("figures") or {}).get("unsupported")}
+                    if failure == "unsupported_figures"
                     else {},
-                    "anchor": "gate-a",
-                }
+                    anchor="gate-a",
+                )
             )
         for check in signals.get("format") or []:
             if not check.get("passed"):
                 out.append(
-                    {
-                        "code": f"format_{check['kind']}",
-                        "severity": "warn",
-                        "gate": None,
-                        "title": FORMAT_TITLES.get(
-                            check["kind"], "The output's shape differs from the request"
-                        ),
-                        "measured": check.get("actual"),
-                        "target": check.get("expected"),
-                        "detail": {"request_text": check.get("text")},
-                        "anchor": None,
-                    }
+                    _finding(
+                        f"format_{check['kind']}",
+                        "warn",
+                        locale,
+                        measured=check.get("actual"),
+                        target=check.get("expected"),
+                        detail={"request_text": check.get("text")},
+                    )
                 )
         figures = signals.get("figures") or {}
-        if figures.get("unsupported") and signals.get("failure") != "unsupported_figures":
+        if figures.get("unsupported") and failure != "unsupported_figures":
             out.append(
-                {
-                    "code": "figures_unsupported",
-                    "severity": "warn",
-                    "gate": None,
-                    "title": "Some figures could not be found in the evidence",
-                    "measured": len(figures["unsupported"]),
-                    "target": 0,
-                    "detail": {"figures": figures["unsupported"]},
-                    "anchor": None,
-                }
+                _finding(
+                    "figures_unsupported",
+                    "warn",
+                    locale,
+                    measured=len(figures["unsupported"]),
+                    target=0,
+                    detail={"figures": figures["unsupported"]},
+                )
+            )
+        quotes = signals.get("quotes") or {}
+        if quotes.get("unsupported"):
+            out.append(
+                _finding(
+                    "quotes_unsupported",
+                    "warn",
+                    locale,
+                    measured=len(quotes["unsupported"]),
+                    target=0,
+                    detail={"quotes": quotes["unsupported"]},
+                )
+            )
+        terms = signals.get("terms") or {}
+        if terms.get("suspects"):
+            out.append(
+                _finding(
+                    "terms_suspect",
+                    "warn",
+                    locale,
+                    measured=len(terms["suspects"]),
+                    target=0,
+                    detail={"terms": terms["suspects"]},
+                )
             )
     return out
 
@@ -134,27 +308,73 @@ def output_findings(
     harness_groups: dict[str, Any] | None,
     tasks: list[Any] | None = None,
     targets: dict[str, Any] | None = None,
+    *,
+    extra: list[dict[str, Any]] | None = None,
+    locale: str = "en",
 ) -> list[dict[str, Any]]:
-    """Findings for the recorded output(s), failures first. Output-check failures replace the
-    Gate A finding they explain (one problem, one line). ``targets`` (``{"gate_default", "gates"}``,
-    as passed to the report) fills each Gate finding's ``target``."""
-    signals = _signal_findings(list(tasks or []))
-    gates = _gate_findings(harness_groups or {}, targets)
+    """Findings for the recorded output(s), failures first.
+
+    An output-check failure replaces the Gate A finding it explains (one problem, one line).
+    ``targets`` (``{"gate_default", "gates"}``) fills each Gate finding's ``target``. v1.3.2:
+    ``extra`` — the host's own findings (same keys; ``code``, ``severity`` and ``title`` required),
+    e.g. code tests or a browser run the host performs; ``locale`` — ``"en"`` or ``"ko"``.
+    """
+    if locale not in LOCALES:
+        raise ValueError(f"locale must be one of {LOCALES}")
+    signals = _signal_findings(list(tasks or []), locale)
+    gates = _gate_findings(harness_groups or {}, targets, locale)
     if any(f["code"].startswith("output_") for f in signals):
         gates = [f for f in gates if f["gate"] != "A"]
-    found = signals + gates
+    own = {f["code"] for f in signals + gates}
+    host = [
+        {
+            "gate": None,
+            "help": "",
+            "measured": None,
+            "target": None,
+            "detail": {},
+            "anchor": None,
+            **f,
+        }
+        for f in (extra or [])
+        if f.get("code") not in own
+    ]
+    found = signals + gates + host
     return sorted(found, key=lambda f: (f["severity"] != "fail", f["gate"] or "Z"))
 
 
-def not_measured(harness_groups: dict[str, Any] | None) -> list[dict[str, Any]]:
-    """Gates left out for this output, with the reason (``{"gate", "state", "reason"}``)."""
+def not_measured(harness_groups: dict[str, Any] | None, locale: str = "en") -> list[dict[str, Any]]:
+    """Gates left out for this output — ``{"gate", "state", "reason_code", "reason"}``; v1.3.2: the
+    reason in ``locale`` (a host-declared reason is kept as written)."""
     out = []
     for gid in "ABCDEFG":
         g = (harness_groups or {}).get(gid)
         m = (g or {}).get("measurement") if isinstance(g, dict) else None
         if isinstance(m, dict) and m.get("state") not in (None, "measured"):
-            out.append({"gate": gid, "state": m.get("state"), "reason": m.get("reason")})
+            code = m.get("reason_code") or ("error" if m.get("state") == "error" else None)
+            reason = m.get("reason")
+            if locale == "ko" and code in _REASONS and code != "host":
+                reason = _REASONS[code]
+            elif code is None and m.get("state") == "no_data":
+                code, reason = "no_data", (_REASONS["no_data"] if locale == "ko" else reason)
+            out.append(
+                {"gate": gid, "state": m.get("state"), "reason_code": code, "reason": reason}
+            )
     return out
 
 
-__all__ = ["FORMAT_TITLES", "GATE_TITLES", "not_measured", "output_findings"]
+def reason_text(reason_code: str | None, locale: str = "ko") -> str | None:
+    """The wording for a ``measurement.reason_code`` (None when the SDK has none for it)."""
+    if locale == "ko":
+        return _REASONS.get(reason_code or "")
+    return None
+
+
+__all__ = [
+    "FORMAT_TITLES",
+    "GATE_TITLES",
+    "LOCALES",
+    "not_measured",
+    "output_findings",
+    "reason_text",
+]

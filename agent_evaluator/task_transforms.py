@@ -100,6 +100,54 @@ def with_pricing(task: Any, pricing: dict[str, float] | str) -> Any:
     return _copy(task, extra=extra)
 
 
+def sla_class_for_run(
+    *,
+    calls: int = 1,
+    local_only: bool = False,
+    multi_step: bool = False,
+    plain_class: str | None = "single_call",
+) -> str | None:
+    """v1.3.2 — the latency class that fits a run.
+
+    ``"long_running"`` for a multi-step run (a pipeline stage, a team), ``"local_model"`` when every
+    call went to a local model, ``"multi_call"`` for several calls, else ``plain_class`` (None =
+    keep the SLA the run was recorded with, e.g. a host's configured one)."""
+    if multi_step:
+        return "long_running"
+    if local_only:
+        return "local_model"
+    if plain_class is None:
+        return None
+    return "multi_call" if calls > 1 else plain_class
+
+
+def with_run_info(
+    task: Any,
+    *,
+    calls: int = 1,
+    local_only: bool = False,
+    multi_step: bool = False,
+    sla_class: str | None = None,
+    plain_class: str | None = "single_call",
+) -> Any:
+    """v1.3.2 — record what kind of run produced the output and grade its latency to match.
+
+    Sets ``extra["run_info"]`` and re-grades latency against :func:`sla_class_for_run`.
+    ``sla_class`` overrides the choice; ``plain_class=None`` keeps the recorded SLA for an ordinary
+    run (one or more calls to a cloud model)."""
+    chosen = sla_class or sla_class_for_run(
+        calls=calls, local_only=local_only, multi_step=multi_step, plain_class=plain_class
+    )
+    extra = _extra(task)
+    extra["run_info"] = {
+        "calls": int(calls),
+        "local_only": bool(local_only),
+        "multi_step": bool(multi_step),
+        "sla_class": chosen,
+    }
+    return with_sla_class(_copy(task, extra=extra), chosen)
+
+
 def with_output_model(task: Any, model: str | None) -> Any:
     """v1.3.1 — record which model wrote this output (``extra["output_model"]``).
 
@@ -150,6 +198,21 @@ def check_output(
         "format": sig.check_format(sig.format_constraints(req), raw),
         "figures": sig.unsupported_figures(raw, str(evidence or ""), req),
     }
+    if str(evidence or "").strip():  # v1.3.2: quotes and terms against the evidence
+        from agent_evaluator.grounding import quote_grounding, term_consistency
+
+        visible = sig.visible_text(raw)
+        quotes = quote_grounding(visible, str(evidence))
+        terms = term_consistency(visible, str(evidence))
+        found["quotes"] = (
+            None
+            if quotes["not_measured"]
+            else {
+                "checked": quotes["checked"],
+                "unsupported": [u["text"] for u in quotes["unsupported"]],
+            }
+        )
+        found["terms"] = None if terms["not_measured"] else {"suspects": terms["suspects"]}
     if kind != "text":
         task = with_scoring_text(task, sig.visible_text(raw))
     if req and not options.get("expected_elements"):
@@ -172,8 +235,10 @@ def check_output(
 __all__ = [
     "UNKNOWN_PRICING",
     "check_output",
+    "sla_class_for_run",
     "with_outcome",
     "with_output_model",
+    "with_run_info",
     "with_pricing",
     "with_scoring_text",
     "with_sla_class",

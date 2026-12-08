@@ -232,6 +232,8 @@ _REPORT_MODE: contextvars.ContextVar[str] = contextvars.ContextVar(
 # v1.3.0: the recorded tasks, for the single-output "What to check" list
 _REPORT_TASKS: contextvars.ContextVar[tuple] = contextvars.ContextVar(
     "ae_report_tasks", default=())
+# v1.3.2: the host's own findings for the "What to check" card
+_REPORT_EXTRA: contextvars.ContextVar[tuple] = contextvars.ContextVar("ae_report_extra", default=())
 # v1.3.1: who scored this output — {"judge_model", "execution_model"}
 _REPORT_SCORER: contextvars.ContextVar[dict | None] = contextvars.ContextVar(
     "ae_report_scorer", default=None)
@@ -7154,7 +7156,8 @@ def _build_findings(harness_groups: dict[str, Any] | None) -> str:
     from agent_evaluator.utils.targets import load_targets
 
     targets = _HOST_TARGETS.get() or load_targets()
-    found = output_findings(harness_groups, list(_REPORT_TASKS.get()), targets)
+    found = output_findings(harness_groups, list(_REPORT_TASKS.get()), targets,
+                            extra=list(_REPORT_EXTRA.get()))
     skipped = not_measured(harness_groups)
     if not found and not skipped:
         return ""
@@ -7827,7 +7830,8 @@ def _assemble_report_body(ctx: dict[str, Any]) -> list[str]:
 def generate_comprehensive_html_report(monitor, baseline: dict[str, Any] | None = None,
                                        cohort: list[dict[str, Any]] | None = None, *,
                                        targets: dict[str, Any] | None = None,
-                                       mode: str = "evalset") -> str:
+                                       mode: str = "evalset",
+                                       extra_findings: list[dict[str, Any]] | None = None) -> str:
     """Generate the report — see ``_generate_comprehensive_html_report``.
 
     v1.2.2 keyword options:
@@ -7836,6 +7840,9 @@ def generate_comprehensive_html_report(monitor, baseline: dict[str, Any] | None 
         mode: ``"evalset"`` (default — an evaluation set / CI run) or ``"single"`` (one production
             output: "Review this output" instead of a deploy verdict, eval-set sections and CLI
             commands left out).
+
+    v1.3.2: ``extra_findings`` — the host's own findings (``findings.output_findings`` shape) shown
+    in the single-output "What to check" card next to the SDK's.
     """
     if mode not in ("evalset", "single"):
         raise ValueError('mode must be "evalset" or "single"')
@@ -7845,6 +7852,7 @@ def generate_comprehensive_html_report(monitor, baseline: dict[str, Any] | None 
     tok_targets = _HOST_TARGETS.set(_coerce(targets) if targets else None)
     tok_acc = _ACC_MEASURED.set(True)
     tok_tasks = _REPORT_TASKS.set(tuple(getattr(monitor, "tasks", None) or ()))
+    tok_extra = _REPORT_EXTRA.set(tuple(extra_findings or ()))
     tok_scorer = _REPORT_SCORER.set({
         "judge_model": getattr(getattr(monitor, "llm_judge", None), "model", None),
         "execution_model": getattr(monitor, "model_name", None),
@@ -7853,6 +7861,7 @@ def generate_comprehensive_html_report(monitor, baseline: dict[str, Any] | None 
         return _generate_comprehensive_html_report(monitor, baseline, cohort)
     finally:
         _REPORT_TASKS.reset(tok_tasks)
+        _REPORT_EXTRA.reset(tok_extra)
         _REPORT_SCORER.reset(tok_scorer)
         _REPORT_MODE.reset(tok_mode)
         _HOST_TARGETS.reset(tok_targets)

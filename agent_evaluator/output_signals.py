@@ -238,72 +238,28 @@ def format_words(request: str | None) -> set[str]:
     return words
 
 
-# ---- evidence grounding (figures) ----------------------------------------------------------
-_CITATION = re.compile(
-    r"\[[^\]]{0,40}#?\d+[^\]]{0,10}\]|\b(?:19|20)\d{2}[-./년]\s*\d{1,2}(?:[-./월]\s*\d{1,2}일?)?"
-)
-_CLAIM = re.compile(
-    r"(?<![\w.])([-+]?\d{1,3}(?:,\d{3})+(?:\.\d+)?|[-+]?\d+(?:\.\d+)?)\s*"
-    r"(%|퍼센트|원|만\s*원|억\s*원|만|억|천|조|건|명|개|곳|달러|USD|\$)",
-    re.IGNORECASE,
-)
-_ANY_NUM = re.compile(r"(?<![\w.])[-+]?\d{1,3}(?:,\d{3})+(?:\.\d+)?|(?<![\w.])[-+]?\d+(?:\.\d+)?")
-
-
-def _numbers(text: str) -> list[float]:
-    out = []
-    for m in _ANY_NUM.finditer(_CITATION.sub(" ", text or "")):
-        try:
-            out.append(float(m.group(0).replace(",", "")))
-        except ValueError:
-            continue
-    return out
-
-
-def _derivable(pool: list[float]) -> set[float]:
-    """Numbers one calculation away from the evidence: the numbers themselves, sums, differences,
-    products, ratios and percentages of two of them, and the total / mean of all."""
-    vals = list(dict.fromkeys(pool))[:60]
-    out = set(vals)
-    for i, a in enumerate(vals):
-        for b in vals[i + 1 :]:
-            out |= {a + b, abs(a - b), a * b}
-            for x, y in ((a, b), (b, a)):
-                if y:
-                    out |= {x / y, x / y * 100, (x - y) / y * 100, abs(x - y) / y * 100}
-    if vals:
-        out |= {sum(pool), sum(pool) / len(pool)}
-    return out
-
-
-def _matches(x: float, candidates: set[float]) -> bool:
-    return any(abs(x - v) <= max(0.051, abs(v) * 0.005) for v in candidates)
+# ---- evidence grounding (figures) — agent_evaluator.grounding -----------------------------
 
 
 def unsupported_figures(
     output: str | None, evidence: str | None, request: str | None = None
 ) -> dict[str, Any] | None:
-    """Figures in ``output`` (numbers with a unit — %, 원, 만, 억, 건, 명, $ …) that
-    neither appear in the
-    evidence / request nor follow from them by one calculation. None when there is no evidence or no
-    figure to check. Citation markers (``[청크#49]``) and dates are ignored."""
+    """Figures in ``output`` not reproduced by the evidence (and the request) —
+    ``{"checked", "unsupported": [text, …]}``, or None when there is no evidence or nothing could be
+    checked. v1.3.2: uses :func:`agent_evaluator.grounding.figures_check` (percentages and amounts
+    in change sentences; citation markers and dates are not figures)."""
+    from agent_evaluator.grounding import figures_check
+
     if not (evidence or "").strip():
         return None
-    pool = _numbers(evidence or "") + _numbers(request or "")
-    if not pool:
+    basis = "\n".join(x for x in (request or "", evidence or "") if x)
+    result = figures_check(visible_text(output), basis)
+    if result["not_measured"]:
         return None
-    body = _CITATION.sub(" ", visible_text(output))
-    claims = []
-    for m in _CLAIM.finditer(body):
-        try:
-            claims.append((float(m.group(1).replace(",", "")), m.group(0).strip()))
-        except ValueError:
-            continue
-    if not claims:
-        return None
-    known = _derivable(pool)
-    missing = list(dict.fromkeys(text for value, text in claims if not _matches(value, known)))
-    return {"checked": len(claims), "unsupported": missing}
+    return {
+        "checked": result["checked"],
+        "unsupported": list(dict.fromkeys(u["text"] for u in result["unsupported"])),
+    }
 
 
 def figures_contradict_evidence(result: dict[str, Any] | None) -> bool:

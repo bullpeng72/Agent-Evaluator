@@ -182,6 +182,21 @@ def compute(
 
     _f_s = round(_f_score, 4) if _f_score is not None else None
 
+    # v1.3.2: a run the host marks as a team run (extra["team_run"]) where fewer than two agents did
+    # work (senders — a hand-off to "final" is not an agent), possibly with no hand-off recorded at
+    # all, is "one agent": a coordination score there would be a content-blind constant.
+    _team = [t for t in tasks if (getattr(t, "extra", None) or {}).get("team_run")]
+    if _team:
+        _senders = {
+            str(_i["from_agent"])
+            for _t in _team
+            for _i in (getattr(_t, "agent_interactions", None) or [])
+            if isinstance(_i, dict) and _i.get("from_agent")
+        }
+        if len(_senders) < 2:
+            _f_s = None
+            _f_not_measured_reason = "team run with fewer than 2 agents taking part"
+
     _group = _g(_f_s, "Multi-Agent Coordination", {
         "coordination_score": round(_coord_data, 4) if _coord_data is not None else None,
         "avg_tool_selection_f1": round(_ts_data, 4) if _ts_data is not None else None,
@@ -194,5 +209,6 @@ def compute(
     }, f_score=True)
     # v1.2: fewer than two agents means Gate F does not apply (not "no data").
     if _f_s is None and _f_not_measured_reason:
-        _group["measurement"] = {"state": "not_applicable", "reason": _f_not_measured_reason}
+        _group["measurement"] = {"state": "not_applicable", "reason": _f_not_measured_reason,
+                                 "reason_code": "single_agent"}
     return _group

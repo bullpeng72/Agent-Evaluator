@@ -283,7 +283,8 @@ def _g(
     _state = "measured" if score is not None else "no_data"
     return {
         "name": name, "score": score, "status": _st, "gate": _st, "details": details,
-        "measurement": {"state": _state, "reason": None},
+        "measurement": {"state": _state, "reason": None,
+                        "reason_code": None if _state == "measured" else "no_data"},
     }
 
 
@@ -308,6 +309,7 @@ def measurement_of(group: dict[str, Any]) -> dict[str, Any]:
 
 def not_applicable_group(
     name: str, reason: str, details: dict[str, Any] | None = None,
+    reason_code: str = "host",
 ) -> dict[str, Any]:
     """A Gate group that does not apply to this run (no score, not counted in ``overall``).
 
@@ -324,7 +326,7 @@ def not_applicable_group(
         {'state': 'not_applicable', 'reason': 'no prose to explain'}
     """
     group = _g(None, name, dict(details or {}))  # the reason lives in measurement
-    group["measurement"] = {"state": "not_applicable", "reason": reason}
+    group["measurement"] = {"state": "not_applicable", "reason": reason, "reason_code": reason_code}
     return group
 
 
@@ -341,5 +343,5 @@ def error_group(name: str, exc: BaseException) -> dict[str, Any]:
     """
     reason = f"{type(exc).__name__}: {str(exc)[:500]}"
     group = _g(None, name, {"error": {"type": type(exc).__name__, "message": str(exc)[:500]}})
-    group["measurement"] = {"state": "error", "reason": reason}
+    group["measurement"] = {"state": "error", "reason": reason, "reason_code": "error"}
     return group

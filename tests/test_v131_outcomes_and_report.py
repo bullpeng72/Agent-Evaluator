@@ -199,3 +199,200 @@ def test_with_output_model_records_the_writer(tmp_path):
     m = _monitor(tmp_path, pre_record=[lambda t, o: with_output_model(t, "gpt-x")])
     assert m.tasks[-1].extra["output_model"] == "gpt-x"
     assert with_output_model(m.tasks[-1], None) is m.tasks[-1]
+
+
+# ---------- v1.3.2: grounding, Korean findings, host findings, reason codes, profile aliases ----------
+
+
+def test_grounding_quotes_and_terms_reach_the_findings(tmp_path):
+    from agent_evaluator.findings import output_findings
+
+    evidence = (
+        '출장비 규정 제3조는 "국내 출장 일비는 하루 3만 원으로 한다"라고 정한다. 1분기 착수 보고는 팀장이 한다. '
+        * 3
+        + "발표 노트는 회의 전에 공유한다. 규정은 2026년 1월부터 시행한다. 숙박비 상한은 서울 12만 원이다."
+    )
+    answer = (
+        '규정에 따르면 "국내 출장 일비는 하루 5만 원으로 한다"라고 되어 있다. 1분 착수 보고는 팀장이 한다. '
+        "발포 노트는 회의 전에 공유한다."
+    )
+    m = PerformanceMonitor(
+        output_dir=str(tmp_path),
+        output_checks=True,
+        pre_record=[lambda t, o: o.update(context=evidence)],
+    )
+
+    @_deco(m, task_type="qa", question_arg="question")
+    def run(question):
+        return answer
+
+    run("출장 일비 규정을 알려줘")
+    signals = m.tasks[-1].extra["output_signals"]
+    assert signals["quotes"]["unsupported"] and signals["terms"]["suspects"]
+    codes = {f["code"] for f in output_findings({}, m.tasks, locale="ko")}
+    assert {"quotes_unsupported", "terms_suspect"} <= codes
+
+
+def test_findings_in_korean_with_host_findings():
+    from agent_evaluator.findings import output_findings
+
+    hg = {"D": {"score": 0.2, "gate": "fail", "measurement": {"state": "measured"}}}
+    host = [
+        {
+            "code": "test_execution",
+            "severity": "fail",
+            "title": "실패한 테스트",
+            "detail": {"failed": 2},
+        },
+        {"code": "gate_d", "severity": "warn", "title": "중복"},
+    ]  # an SDK code is not repeated
+    found = output_findings(hg, [], {"gate_default": 0.7, "gates": {}}, extra=host, locale="ko")
+    assert [f["code"] for f in found] == ["gate_d", "test_execution"]
+    assert (
+        found[0]["title"] == "응답이 기준보다 오래 걸렸습니다" and "응답 시간" in found[0]["help"]
+    )
+    assert found[1]["detail"] == {"failed": 2} and found[1]["gate"] is None
+    import pytest
+
+    with pytest.raises(ValueError):
+        output_findings(hg, locale="fr")
+
+
+def test_reason_codes_and_korean_reasons(tmp_path):
+    from agent_evaluator.findings import not_measured
+
+    m = PerformanceMonitor(output_dir=str(tmp_path), output_checks=True, profile="auto")
+
+    @_deco(m, task_type="qa", question_arg="question")
+    def run(question):
+        return '<main class="d"><section><h2>표지</h2></section><section><h2>본문</h2><p>내용</p></section></main>'
+
+    run("발표자료 2장")
+    m.set_gate_not_applicable("F", "the host knows better", reason_code="host")
+    hg = m.generate_report().extra_metrics["harness_groups"]
+    assert hg["G"]["measurement"]["reason_code"] == "profile:deck"
+    nm = {n["gate"]: n for n in not_measured(hg, locale="ko")}
+    assert nm["G"]["reason"].startswith("발표자료") and nm["F"]["reason"] == "the host knows better"
+    assert nm["F"]["reason_code"] == "host"
+    assert all(n["reason_code"] for n in nm.values())
+
+
+def test_profile_aliases_keep_gate_g_for_short_answers(tmp_path):
+    def gate_g_state(**kw):
+        m = PerformanceMonitor(output_dir=str(tmp_path / str(len(kw))), profile="auto", **kw)
+
+        @_deco(m, task_type="qa", question_arg="question")
+        def run(question):
+            return "합계는 12건입니다."
+
+        run("건수는?")
+        return m.generate_report().extra_metrics["harness_groups"]["G"]["measurement"]["state"]
+
+    assert gate_g_state() == "not_applicable"  # short message profile leaves G out
+    assert gate_g_state(profile_aliases={"message": "qa"}) != "not_applicable"
+
+
+def test_single_report_shows_host_findings(tmp_path):
+    page = generate_comprehensive_html_report(
+        _monitor(tmp_path),
+        mode="single",
+        extra_findings=[
+            {"code": "browser_execution", "severity": "fail", "title": "Script error on the page"}
+        ],
+    )
+    assert "Script error on the page" in _text(page)
+
+
+# ---------- v1.3.2: pipelines, team runs, run info ----------
+
+
+def test_stage_pass_ratio_and_run_verdict():
+    from agent_evaluator.pipeline_runs import StageResult, evaluate_run, stage_pass_ratio
+
+    scores = {
+        "A": {"passed": True},
+        "D": {"passed": False},
+        "G": {"not_measured": True, "passed": False},
+        "lexicon_check": {"advisory": True, "passed": False},
+    }
+    assert stage_pass_ratio(scores) == 0.5 and stage_pass_ratio(scores, include=["A"]) == 1.0
+    assert stage_pass_ratio({}) == 1.0
+    run = evaluate_run(
+        [
+            StageResult("요구사항", {"A": {"passed": True}}),
+            StageResult("구현", {"A": {"passed": False}, "code_syntax": {"passed": False}}),
+            StageResult(
+                "구현", {"A": {"passed": True}, "code_syntax": {"passed": True}}, attempt=2
+            ),
+            StageResult("검증", {"A": {"passed": True}, "D": {"passed": False}}, include=["A"]),
+        ]
+    )
+    assert run["passed"] is True and run["first_failing_stage"] == "구현" and run["reworks"] == 1
+    assert run["stages"][1]["failing"] == ["A", "code_syntax"] and run["still_failing"] == []
+    stuck = evaluate_run([StageResult("작성", {"A": {"passed": False}}, threshold=1.0)])
+    assert stuck["passed"] is False and stuck["still_failing"] == ["작성"]
+    assert evaluate_run([])["passed"] is False
+
+
+def test_team_run_with_one_agent_is_not_applicable(tmp_path):
+    from agent_evaluator import EvalMetadata
+
+    m = PerformanceMonitor(output_dir=str(tmp_path))
+
+    @_deco(m, task_type="qa", question_arg="question")
+    def run(question):
+        return ANSWER, EvalMetadata(extra={"team_run": True}, agent_interactions=[])
+
+    run("질문")
+    f = m.generate_report().extra_metrics["harness_groups"]["F"]
+    assert (
+        f["measurement"]["state"] == "not_applicable"
+        and f["measurement"]["reason_code"] == "single_agent"
+    )
+
+
+def test_run_info_picks_the_latency_class(tmp_path):
+    from agent_evaluator.task_transforms import sla_class_for_run, with_run_info
+
+    assert sla_class_for_run(multi_step=True, local_only=True) == "long_running"
+    assert sla_class_for_run(local_only=True) == "local_model"
+    assert sla_class_for_run(calls=3) == "multi_call" and sla_class_for_run() == "single_call"
+    m = _monitor(tmp_path, pre_record=[lambda t, o: with_run_info(t, calls=2, local_only=True)])
+    info = m.tasks[-1].extra["run_info"]
+    assert (
+        info["sla_class"] == "local_model"
+        and m.tasks[-1].extra["sla"]["_config"]["sla_class"] == "local_model"
+    )
+    kept = with_run_info(m.tasks[-1], local_only=True, sla_class="single_call")
+    assert kept.extra["run_info"]["sla_class"] == "single_call"
+    plain = with_run_info(m.tasks[-1], calls=1, plain_class=None)
+    assert (
+        plain.extra["run_info"]["sla_class"] is None
+        and sla_class_for_run(calls=3, plain_class=None) is None
+    )
+
+
+def test_team_run_counts_only_agents_that_did_work(tmp_path):
+    from agent_evaluator import EvalMetadata
+
+    def gate_f(interactions):
+        m = PerformanceMonitor(output_dir=str(tmp_path / str(len(interactions))))
+
+        @_deco(m, task_type="qa", question_arg="question")
+        def run(question):
+            return ANSWER, EvalMetadata(extra={"team_run": True}, agent_interactions=interactions)
+
+        run("질문")
+        return m.generate_report().extra_metrics["harness_groups"]["F"]
+
+    one = gate_f(
+        [{"from_agent": "작성", "to_agent": "final", "type": "task_completion", "success": True}]
+    )
+    assert one["measurement"]["reason_code"] == "single_agent" and one["score"] is None
+    two = gate_f(
+        [
+            {"from_agent": "기획", "to_agent": "검토", "type": "handoff", "success": True},
+            {"from_agent": "검토", "to_agent": "final", "type": "task_completion", "success": True},
+        ]
+    )
+    assert two["measurement"]["state"] != "not_applicable"

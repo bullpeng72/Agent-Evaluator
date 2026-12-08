@@ -52,7 +52,8 @@
       "type": "object", "additionalProperties": false, "required": ["state", "reason"],
       "properties": {
         "state": { "type": "string", "enum": ["measured", "not_applicable", "no_data", "error"] },
-        "reason": { "type": ["string", "null"] }
+        "reason": { "type": ["string", "null"] },
+        "reason_code": { "type": ["string", "null"], "description": "v1.3.2 — stable code for hosts that show their own wording: no_data, error, single_agent, structured_output, profile:<name>, host." }
       }
     },
     "gate_error": {

@@ -1,5 +1,18 @@
 # Changelog
 
+## v1.3.2 (2026-12-08) — no host workarounds left for evidence checks, findings, reasons and profiles
+
+A review of the production host found seven places where it still did the SDK's job. Each now has an SDK API; the host removed its copy.
+
+- ✨ **`agent_evaluator.grounding`** — evidence checks without an LLM, ported from the host: figures (percentages, and amounts in change / comparison sentences, reproduced by one ratio / change rate / difference of evidence numbers), quotations next to a citation marker, terms one syllable off an evidence word, and words a rewrite garbled. `output_checks=True` now uses them: `output_signals.unsupported_figures` (more precise than 1.3.0 — the golden set's `bad_wrong_numbers` is now flagged) plus `quotes` / `terms` in `extra["output_signals"]`.
+- ✨ **One "what to check" list** — `output_findings(..., extra=[host findings], locale="ko")` (Korean titles and "what was measured" help) and `generate_comprehensive_html_report(..., extra_findings=[...])`, so a host's own checks (code tests, browser runs) appear next to the SDK's; new finding codes `quotes_unsupported`, `terms_suspect`.
+- ✨ **Reason codes** — `measurement.reason_code` (`no_data`, `error`, `single_agent`, `structured_output`, `profile:<name>`, `host`), `set_gate_not_applicable(..., reason_code=)`, `findings.not_measured(hg, locale="ko")` and `findings.reason_text(code, "ko")` — hosts no longer parse English reasons.
+- ✨ **`profile_aliases`** — `PerformanceMonitor(profile="auto", profile_aliases={"message": "qa"})` applies host rules to auto detection.
+- ✨ **`agent_evaluator.pipeline_runs`** — `stage_pass_ratio(checks, include)`, `StageResult`, `evaluate_run(stages)` (run verdict, first failing stage, reworks).
+- ✨ **Gate F for team runs** — `extra["team_run"] = True` with fewer than two agents taking part (even with no hand-off recorded) → not applicable (`single_agent`), not "no data".
+- ✨ **`task_transforms.with_run_info` / `sla_class_for_run`** — the latency class from the kind of run (multi-step → long_running, local model → local_model, several calls → multi_call; `plain_class=None` keeps a host's configured SLA).
+- ✅ 11 new tests; `harness_groups.schema.json` adds `measurement.reason_code`.
+
 ## v1.3.1 (2026-12-08) — learning from people's decisions, agent scorecards, a leaner single-output report
 
 - ✨ **`agent_evaluator.outcomes`** — `finding_accuracy([OutcomeLabel(run_id, human="pass"|"fail", findings=[codes], reason=…)])` compares the "what to check" a person saw with what they decided: **false-warning rate** (approved outputs that carried a warning), **missed-problem rate** (rejected outputs with no warning), kappa, per-code precision and the latest examples. Labels can arrive any time after the evaluation (approval, rejection, edit).

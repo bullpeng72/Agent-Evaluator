@@ -58,7 +58,8 @@ def _gate_a(case, tmp_path):
 EXPECTED = {c["id"]: ("pass" if c["label"] == "good" else "fail") for c in GOLDEN}
 KNOWN_GAPS = {
     "bad_wrong_numbers": (
-        "9만·15만 원 are one sum/difference away from the evidence (12만 − 3만, 12만 + 3만)"
+        "v1.3.2 flags one of the two wrong figures (15만 원) as a warning; "
+        "9만 원 is one difference away from the evidence (12만 − 3만)"
     )
 }
 
@@ -109,7 +110,7 @@ def test_findings_are_recorded_on_the_task(tmp_path):
     )
     found = m.tasks[-1].extra["output_signals"]
     assert found["failure"] == "unsupported_figures" and "evidence" in found["failure_text"]
-    assert found["figures"]["unsupported"] == ["115%", "1.8억 원", "15%"]
+    assert found["figures"]["unsupported"] == ["115%", "15%", "1.8억 원"]
     assert m.tasks[-1].extra["outcome_verified"] is True and m.tasks[-1].success is False
 
 
@@ -159,9 +160,11 @@ def test_line_count_accepts_a_summary_section():
 
 
 def test_figures_ignore_citations_and_dates():
-    ev = "숙박비 상한: 서울 1박 12만 원. 일비 하루 3만 원."
-    out = "일비 합계 6만 원, 숙박비 12만 원 [청크#49] (2026-12-01 색인)"
+    # v1.3.2 (grounding port): amounts are checked in change / comparison sentences only
+    ev = "숙박비 상한: 서울 1박 12만 원, 지방 9만 원. 일비 하루 3만 원."
+    out = "서울은 지방보다 3만 원 많고 [청크#49] (2026-12-01 색인) 일비는 하루 3만 원이다."
     assert sig.unsupported_figures(out, ev, "1박 2일") == {"checked": 2, "unsupported": []}
+    assert sig.unsupported_figures("서울은 지방보다 5만 원 많다.", ev)["unsupported"] == ["5만 원"]
     assert sig.unsupported_figures(out, "", None) is None
 
 
@@ -205,7 +208,7 @@ def test_findings_merge_output_checks_and_gates(tmp_path):
     hg = m.generate_report().extra_metrics["harness_groups"]
     found = output_findings(hg, m.tasks, {"gate_default": 0.7, "gates": {}})
     assert found[0]["code"] == "output_unsupported_figures" and found[0]["severity"] == "fail"
-    assert found[0]["detail"]["figures"] == ["115%", "1.8억 원", "15%"]
+    assert found[0]["detail"]["figures"] == ["115%", "15%", "1.8억 원"]
     assert not any(f["code"] == "gate_a" for f in found)  # one problem, one line
 
 

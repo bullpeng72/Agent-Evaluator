@@ -440,6 +440,9 @@ class PerformanceMonitor:
         # request's content keywords are the expected elements, and shape instructions ("10장으로")
         # are checked. Findings: task.extra["output_signals"]. Runs after the pre_record hooks.
         output_checks: bool = False,
+        # v1.3.2: with profile="auto", use another profile for a detected kind — e.g.
+        # {"message": "qa"} when short answers must still explain their reasoning (Gate G).
+        profile_aliases: dict[str, str] | None = None,
     ):
         """
         Initialize Performance Monitor
@@ -649,9 +652,13 @@ class PerformanceMonitor:
                 judge_criteria = list(self.profile.judge_criteria)
         self.gate_a_tcr_mode: str = gate_a_tcr_mode
         self._not_applicable_gates: dict[str, str] = {}
+        # v1.3.2: stable reason codes next to the English reasons ("host", "profile:<name>")
+        self._not_applicable_codes: dict[str, str] = {}
+        self._profile_aliases: dict[str, str] = dict(profile_aliases or {})
         if self.profile is not None:
             for _gid, _why in self.profile.not_applicable_gates.items():
-                self.set_gate_not_applicable(_gid, f"profile {self.profile.name}: {_why}")
+                self.set_gate_not_applicable(_gid, f"profile {self.profile.name}: {_why}",
+                                             reason_code=f"profile:{self.profile.name}")
         for _gid, _why in (not_applicable_gates or {}).items():  # explicit — overrides the profile
             self.set_gate_not_applicable(_gid, _why)
         self._gate_c_tcr_weight = max(0.0, min(1.0, float(gate_c_tcr_weight)))
@@ -3690,7 +3697,7 @@ class PerformanceMonitor:
         """Add a pre-record hook (v1.2.2) — same contract as the ``pre_record`` argument."""
         self._pre_record.append(hook)
 
-    def set_gate_not_applicable(self, gate_id: str, reason: str) -> None:
+    def set_gate_not_applicable(self, gate_id: str, reason: str, reason_code: str = "host") -> None:
         """Declare that a Gate does not apply to this monitor's runs (v1.2).
 
         The Gate is still computed (its details stay in the report) but its score is dropped
@@ -3702,6 +3709,8 @@ class PerformanceMonitor:
         Args:
             gate_id: A built-in Gate ("A"-"G") or a registered custom Gate id.
             reason: Why the Gate does not apply (English; shown in reports).
+            reason_code: A stable code for hosts that show their own wording (v1.3.2;
+                default ``"host"``).
 
         Raises:
             ValueError: ``reason`` is empty.
@@ -3713,6 +3722,7 @@ class PerformanceMonitor:
         if not str(reason or "").strip():
             raise ValueError("set_gate_not_applicable: reason must not be empty")
         self._not_applicable_gates[str(gate_id)] = str(reason).strip()
+        self._not_applicable_codes[str(gate_id)] = str(reason_code or "host")
 
     def register_gate(self, gate_id: str, compute_fn: Callable[[list, int], dict]) -> None:
         """내장 A-G 외에 독립적인 서드파티 Gate를 등록한다(Phase 2 — 구조적 확장성).
@@ -4038,19 +4048,29 @@ class PerformanceMonitor:
         # is dropped, the computed details are kept for diagnosis.
         _profile_used = self.profile
         _na_gates = dict(self._not_applicable_gates)
+        _na_codes = dict(getattr(self, "_not_applicable_codes", {}))
         if self._profile_auto:
             from agent_evaluator.profiles import detect_profile as _detect_profile
+            from agent_evaluator.profiles import get_profile as _get_profile
 
             _profile_used = _detect_profile(tasks)
+            # v1.3.2: host rules for auto detection, e.g. {"message": "qa"}
+            _alias = getattr(self, "_profile_aliases", {}).get(_profile_used.name)
+            if _alias:
+                _profile_used = _get_profile(_alias)
             for _gid, _why in _profile_used.not_applicable_gates.items():
-                _na_gates.setdefault(_gid, f"profile {_profile_used.name} (auto): {_why}")
+                if _gid not in _na_gates:
+                    _na_gates[_gid] = f"profile {_profile_used.name} (auto): {_why}"
+                    _na_codes[_gid] = f"profile:{_profile_used.name}"
+        self._profile_detected = _profile_used.name if _profile_used is not None else None
         if _na_gates:
             from agent_evaluator.gates.base import not_applicable_group as _na_group
 
             for _gid, _why in _na_gates.items():
                 _cur = groups.get(_gid)
                 if isinstance(_cur, dict):
-                    groups[_gid] = _na_group(_cur.get("name") or _gid, _why, _cur.get("details"))
+                    groups[_gid] = _na_group(_cur.get("name") or _gid, _why, _cur.get("details"),
+                                             reason_code=_na_codes.get(_gid, "host"))
 
         groups["overall"] = assemble_overall(groups)
         if getattr(self, "_output_checks", False):

@@ -204,5 +204,6 @@ def compute(
             group["measurement"] = {
                 "state": "not_applicable",
                 "reason": "outputs are mostly code / tables — no prose to explain",
+                "reason_code": "structured_output",
             }
     return group

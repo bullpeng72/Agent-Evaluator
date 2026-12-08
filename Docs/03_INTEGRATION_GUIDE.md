@@ -2,7 +2,7 @@
 
 The full decorator API reference · 24 framework integrations · comparison with other evaluation tools.
 
-**v1.3.1 | Python 3.8+**
+**v1.3.2 | Python 3.8+**
 
 ---
 
@@ -622,6 +622,12 @@ uses these official extension points instead of patching the monitor:
 | Which model wrote the output | `task_transforms.with_output_model(task, model)` — the single-output report warns when the LLM judge is the same model (1.3.1) |
 | Do the warnings match people's decisions? | `outcomes.finding_accuracy([OutcomeLabel(run_id, "pass"/"fail", findings=[codes])])` — false-warning rate, missed-problem rate, per-code precision (1.3.1) |
 | An agent / pipeline scorecard | `scorecard.scorecard([EvalRecord(run_id, gates, scoring_version, at, tcr)])` — measured-only averages, pass rate with 95% interval, trend (1.3.1) |
+| Check figures, quotes and terms against the evidence | `record_task(context=evidence)` with `output_checks=True`, or `agent_evaluator.grounding` directly (`figures_check`, `quote_grounding`, `term_consistency`, `garbled_terms`) (1.3.2) |
+| Show the host's own checks in the same list | `output_findings(..., extra=[...], locale="ko")`; report `extra_findings=[...]` (1.3.2) |
+| Why a Gate was not measured, in your words | `measurement.reason_code` (`no_data`, `error`, `single_agent`, `structured_output`, `profile:<name>`, `host`) and `findings.reason_text(code, "ko")` (1.3.2) |
+| Auto profile with host rules | `PerformanceMonitor(profile="auto", profile_aliases={"message": "qa"})` (1.3.2) |
+| Latency class from the kind of run | `task_transforms.with_run_info(task, calls=…, local_only=…, multi_step=…)` (1.3.2) |
+| Team runs and pipelines | `EvalMetadata(extra={"team_run": True})` (Gate F n/a with one agent); `pipeline_runs.stage_pass_ratio` / `evaluate_run` (1.3.2) |
 | A report for one output | `generate_comprehensive_html_report(monitor, mode="single", targets={...})` — no deploy verdict or eval-set sections; "What to check" card (1.2.2 / 1.3.0) |
 
 ```python

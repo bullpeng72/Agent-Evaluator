@@ -3,7 +3,7 @@
 [![PyPI version](https://img.shields.io/pypi/v/agent-evaluator.svg)](https://pypi.org/project/agent-evaluator/)
 [![Python Version](https://img.shields.io/badge/python-3.8%2B-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Version](https://img.shields.io/badge/version-1.3.1-brightgreen.svg)](https://github.com/bullpeng72/Agent-Evaluator)
+[![Version](https://img.shields.io/badge/version-1.3.2-brightgreen.svg)](https://github.com/bullpeng72/Agent-Evaluator)
 
 **Harness Engineering evaluation SDK that judges AI agent deployment readiness through 7 Gates.**
 
@@ -294,13 +294,14 @@ agent_evaluator/
                       #   opencode, claude)
 
 Evaluator_Examples/   # 32 example files (ch01–ch32)
-tests/                # 5,711+ test functions
+tests/                # 5,719+ test functions
 ```
 
 ---
 
 ## Changelog
 
+- **v1.3.2** (2026-12-08) — No host workarounds left for evidence, findings or profiles: `agent_evaluator.grounding` (figures, quotes and terms checked against the evidence, ported from a production host; used by `output_checks`), `output_findings(extra=…, locale="ko")` and `generate_comprehensive_html_report(extra_findings=…)` so a host's own checks appear in the same "What to check" list, `measurement.reason_code` with Korean wording, `profile_aliases` for auto profile detection, `pipeline_runs` (stage pass ratio, run verdict, where the failure started), `team_run` for Gate F and `task_transforms.with_run_info` (latency class from the kind of run).
 - **v1.3.1** (2026-12-08) — Learning from people's decisions: `agent_evaluator.outcomes.finding_accuracy` (false-warning and missed-problem rates of "what to check" against approvals / rejections, per-code precision, kappa), `agent_evaluator.scorecard` (agent / pipeline card from stored evaluations: measured-only Gate averages, pass rate with a 95% Wilson interval, trend, newest scoring rules only), `task_transforms.with_output_model` and a "Scored by" line with a self-judging warning, `scoring_version` marked `+output_checks`, and a leaner single-output report (~51 KB → ~32 KB).
 - **v1.3.0** (2026-12-08) — Production output checks: `PerformanceMonitor(output_checks=True)` makes an undelivered result (empty, generation loop, work notes / thinking aloud, cut-off HTML, off-topic, figures that contradict the evidence) a verified Gate A failure, scores HTML decks on their visible text, uses the request's content keywords (not shape words like "10장으로") as expected elements and checks slide / line counts and tables. New `agent_evaluator.output_signals` (incl. `effective_request` for short follow-ups), `agent_evaluator.findings.output_findings` (one "what to check" list), a `deck` profile (Gate G not applicable) and a "What to check" card in `mode="single"` reports. Korean business golden set: 14/15 right with output checks. Default behaviour unchanged.
 - **v1.2.2** (2026-12-08) — Host integration without workarounds: `pre_record` hooks and `agent_evaluator.task_transforms` (scoring text, verified outcome, SLA class, per-task pricing); unknown prices are never guessed ("Total Cost unknown", no cost projection); `gate_c_include_sla=False` leaves latency to Gate D; report `targets=` / `mode="single"` (one production output — no deploy verdict, eval-set sections or CLI commands); accuracy "not measured" without a ground truth; Gate D formula shows the real latency bar; phone-width layout; Korean business golden set.
