@@ -396,3 +396,105 @@ def test_team_run_counts_only_agents_that_did_work(tmp_path):
         ]
     )
     assert two["measurement"]["state"] != "not_applicable"
+
+
+# ---------- v1.3.3: one rule for stored checks, stored-shape output checks, failure streaks ----------
+
+
+def test_check_status_and_findings_on_stored_checks():
+    from agent_evaluator.findings import check_findings, check_status, check_texts
+
+    checks = {
+        "A": {"score": 0.65, "status": "warn", "passed": False},
+        "C": {"score": 1.0, "status": "pass", "passed": True},
+        "G": {"score": None, "status": "not_measured", "passed": False, "not_measured": True},
+        "numeric_grounding": {
+            "score": 0.5,
+            "status": "warn",
+            "passed": False,
+            "unsupported": [{"text": "115%"}],
+        },
+        "review_verdict": {"passed": True, "conditional": True, "note": "표를 고칠 것"},
+        "lexicon_check": {
+            "advisory": True,
+            "status": "warn",
+            "passed": True,
+            "words": [{"word": "발포"}],
+        },
+        "checker_crosscheck": {"status": "warn", "passed": True},
+        "slide_count": {
+            "advisory": True,
+            "status": "warn",
+            "passed": False,
+            "expected": 10,
+            "actual": 8,
+        },
+        "_eval_report": {"token": "x"},
+    }
+    assert [
+        check_status(checks[k])
+        for k in ("A", "C", "G", "numeric_grounding", "review_verdict", "lexicon_check")
+    ] == ["fail", "ok", "not_measured", "fail", "warn", "warn"]
+    assert check_status("x") is None
+    found = check_findings(
+        checks, titles={"lexicon_check": "사전에 없는 낱말"}, skip={"checker_crosscheck"}
+    )
+    assert [f["code"] for f in found] == [
+        "A",
+        "numeric_grounding",
+        "review_verdict",
+        "lexicon_check",
+        "slide_count",
+    ]
+    a, num, review, lex, slides = found
+    assert a["gate"] == "A" and a["title"] == "요청한 내용에 제대로 답했는지" and a["help"]
+    assert num["title"] == "근거 자료로 확인되지 않는 숫자" and num["examples"] == ["115%"]
+    assert review["note"] == "표를 고칠 것" and review["title"] == "review_verdict"
+    assert lex["title"] == "사전에 없는 낱말" and lex["examples"] == ["발포"]
+    assert (slides["expected"], slides["actual"]) == (10, 8)
+    assert check_texts("en")["title"]["D"].startswith("The response took longer")
+
+
+def test_output_checks_are_kept_in_the_stored_shape(tmp_path):
+    from agent_evaluator.output_signals import as_checks
+
+    evidence = "목표 12억 원 대비 실적 13.2억 원. 차이 1.2억 원, 달성률 110%."
+    m = PerformanceMonitor(
+        output_dir=str(tmp_path),
+        output_checks=True,
+        pre_record=[lambda t, o: o.update(context=evidence)],
+    )
+
+    @_deco(m, task_type="qa", question_arg="question")
+    def run(question):
+        return "달성률 115% — 목표 대비 1.8억 원 초과 달성했다."
+
+    run("달성률을 계산해줘")
+    checks = as_checks(m.tasks[-1].extra["output_signals"])
+    assert (
+        checks["numeric_grounding"]["passed"] is False
+        and checks["numeric_grounding"]["checked"] >= 1
+    )
+    assert {"score", "status", "passed", "not_measured", "unsupported"} <= set(
+        checks["numeric_grounding"]
+    )
+    assert as_checks(None) == {} and as_checks({}) == {}
+
+
+def test_consecutive_failures_use_the_newest_rules():
+    from agent_evaluator.scorecard import EvalRecord, consecutive_failures
+
+    def rec(day, passed, version="1.2+output_checks"):
+        return EvalRecord(
+            f"r{day}",
+            {"A": {"score": 0.9 if passed else 0.3, "passed": passed}},
+            scoring_version=version,
+            at=f"2026-12-0{day}",
+        )
+
+    assert (
+        consecutive_failures([rec(1, True), rec(2, False), rec(3, False), rec(4, False, "1.2")])
+        == 2
+    )
+    assert consecutive_failures([rec(1, False), rec(2, True)]) == 0
+    assert consecutive_failures([]) == 0

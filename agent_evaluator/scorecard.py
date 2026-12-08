@@ -127,4 +127,22 @@ def scorecard(records: list[EvalRecord]) -> dict[str, Any]:
     }
 
 
-__all__ = ["EvalRecord", "MIN_FOR_TREND", "scorecard"]
+def consecutive_failures(records: list[EvalRecord]) -> int:
+    """v1.3.3 — how many of the newest runs in a row failed (a measured Gate did not pass), counting
+    only records scored with the newest scoring rules. Runs with nothing measured end the streak."""
+    versions = sorted({r.scoring_version for r in records if r.scoring_version}, key=_version_key)
+    latest = versions[-1] if versions else None
+    used = sorted(
+        (r for r in records if latest is None or r.scoring_version == latest),
+        key=lambda r: r.at or "",
+        reverse=True,
+    )
+    streak = 0
+    for r in used:
+        if _run_passed(r) is not False:
+            break
+        streak += 1
+    return streak
+
+
+__all__ = ["EvalRecord", "MIN_FOR_TREND", "consecutive_failures", "scorecard"]

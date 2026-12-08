@@ -292,6 +292,14 @@ def effective_request(
     return cur
 
 
+def as_checks(signals: dict[str, Any] | None) -> dict[str, Any]:
+    """v1.3.3 — the measured output checks of ``task.extra["output_signals"]`` in the stored shape
+    (``numeric_grounding``, ``quote_grounding``, ``term_consistency``, ``slide_count`` →
+    ``{"score", "status", "passed", ...}``), ready to keep next to the Gate results."""
+    checks = (signals or {}).get("checks")
+    return {k: dict(v) for k, v in checks.items()} if isinstance(checks, dict) else {}
+
+
 # ---- failure ------------------------------------------------------------------------------
 FAILURE_REASONS = {
     "empty": "the output is empty",
@@ -337,6 +345,7 @@ def failure_reason(
 
 __all__ = [
     "FAILURE_REASONS",
+    "as_checks",
     "FOLLOW_UP_MAX_CHARS",
     "check_format",
     "effective_request",

@@ -160,6 +160,39 @@ def with_output_model(task: Any, model: str | None) -> Any:
     return _copy(task, extra=extra)
 
 
+def _stored_checks(raw: str, req: str, evidence: str, found: dict[str, Any]) -> dict[str, Any]:
+    """v1.3.3 — the measured checks in the stored shape hosts keep with a result
+    (``{"score", "status", "passed", "not_measured", ...}``), keyed ``numeric_grounding``,
+    ``quote_grounding``, ``term_consistency``, ``slide_count``. Only measured checks are listed."""
+    from agent_evaluator import output_signals as sig
+
+    out: dict[str, Any] = {}
+    if evidence.strip():
+        from agent_evaluator.grounding import figures_check, quote_grounding, term_consistency
+
+        visible = sig.visible_text(raw)
+        basis = "\n".join(x for x in (req, evidence) if x)
+        for key, result in (
+            ("numeric_grounding", figures_check(visible, basis)),
+            ("quote_grounding", quote_grounding(visible, evidence)),
+            ("term_consistency", term_consistency(visible, evidence)),
+        ):
+            if not result["not_measured"]:
+                out[key] = result
+    for check in found.get("format") or []:
+        if check.get("kind") == "slide_count":
+            ok = bool(check.get("passed"))
+            out["slide_count"] = {
+                "score": 1.0 if ok else 0.0,
+                "status": "pass" if ok else "warn",
+                "passed": ok,
+                "advisory": True,
+                "expected": check.get("expected"),
+                "actual": check.get("actual"),
+            }
+    return out
+
+
 def check_output(
     task: Any, options: dict[str, Any] | None = None, *, request: str | None = None
 ) -> Any:
@@ -213,6 +246,7 @@ def check_output(
             }
         )
         found["terms"] = None if terms["not_measured"] else {"suspects": terms["suspects"]}
+    found["checks"] = _stored_checks(raw, req, str(evidence or ""), found)
     if kind != "text":
         task = with_scoring_text(task, sig.visible_text(raw))
     if req and not options.get("expected_elements"):

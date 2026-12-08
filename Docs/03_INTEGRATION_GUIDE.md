@@ -2,7 +2,7 @@
 
 The full decorator API reference · 24 framework integrations · comparison with other evaluation tools.
 
-**v1.3.2 | Python 3.8+**
+**v1.3.3 | Python 3.8+**
 
 ---
 
@@ -628,6 +628,9 @@ uses these official extension points instead of patching the monitor:
 | Auto profile with host rules | `PerformanceMonitor(profile="auto", profile_aliases={"message": "qa"})` (1.3.2) |
 | Latency class from the kind of run | `task_transforms.with_run_info(task, calls=…, local_only=…, multi_step=…)` (1.3.2) |
 | Team runs and pipelines | `EvalMetadata(extra={"team_run": True})` (Gate F n/a with one agent); `pipeline_runs.stage_pass_ratio` / `evaluate_run` (1.3.2) |
+| One rule for the checks you store | `findings.check_status(check)`, `check_findings(checks, titles=…, locale="ko")`, `check_texts("ko")` — the same "what to check" in every view (1.3.3) |
+| Store output checks as they are | `output_signals.as_checks(task.extra["output_signals"])` — `numeric_grounding`, `quote_grounding`, `term_consistency`, `slide_count` in the stored shape (1.3.3) |
+| Repeated failures | `scorecard.consecutive_failures(records)` — newest scoring rules only (1.3.3) |
 | A report for one output | `generate_comprehensive_html_report(monitor, mode="single", targets={...})` — no deploy verdict or eval-set sections; "What to check" card (1.2.2 / 1.3.0) |
 
 ```python

@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.3.3 (2026-12-08) — one rule and one wording for stored checks
+
+The production host still had four copies of the "is this a finding?" rule (screen, approval helper, report, calibration), a second set of Korean texts, and code that re-derived the SDK's output-check scores into its stored shape. Each now comes from the SDK.
+
+- ✨ **`findings.check_status(check)`** — the state of one stored check (`fail` / `warn` / `ok` / `not_measured`) in the shape hosts keep next to a result (`evaluate_gate_scores` Gates, output checks, host checks).
+- ✨ **`findings.check_findings(checks, titles=, helps=, skip=, locale=)`** — the "what to check" items of a stored checks dict with the SDK's wording for its own codes and the host's for theirs; **`findings.check_texts(locale)`** for a UI that renders stored checks itself.
+- ✨ **`output_signals.as_checks(signals)`** — the measured output checks (`numeric_grounding`, `quote_grounding`, `term_consistency`, `slide_count`) already in the stored shape; `check_output` keeps them in `extra["output_signals"]["checks"]`.
+- ✨ **`scorecard.consecutive_failures(records)`** — how many of the newest runs in a row failed, counting only the newest scoring rules.
+- ✅ 3 new tests.
+
 ## v1.3.2 (2026-12-08) — no host workarounds left for evidence checks, findings, reasons and profiles
 
 A review of the production host found seven places where it still did the SDK's job. Each now has an SDK API; the host removed its copy.

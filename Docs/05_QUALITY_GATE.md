@@ -2,7 +2,7 @@
 
 Threshold configuration · quality gating · CI/CD integration.
 
-**v1.3.2 | Python 3.8+**
+**v1.3.3 | Python 3.8+**
 
 ---
 

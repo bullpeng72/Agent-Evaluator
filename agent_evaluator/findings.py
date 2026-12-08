@@ -55,8 +55,8 @@ _TEXT: dict[str, dict[str, tuple[str, str]]] = {
         ),
         "ko": (
             "응답이 기준보다 오래 걸렸습니다",
-            "응답 시간이 이 실행 종류의 기준을 넘었는지 봅니다. "
-            "긴 결과물은 오래 걸리는 게 자연스러울 수 있습니다.",
+            "응답 시간이 기준(로컬 모델 60초·여러 단계 실행 10분 등)을 넘었는지 봅니다. "
+                "긴 결과물은 오래 걸리는 게 자연스러울 수 있습니다.",
         ),
     },
     "gate_e": {
@@ -363,6 +363,101 @@ def not_measured(harness_groups: dict[str, Any] | None, locale: str = "en") -> l
     return out
 
 
+# ---- stored checks (v1.3.3) -----------------------------------------------------------------
+# Hosts keep each result's checks in one dict: Gates ("A"–"G", the shape of
+# gates.base.evaluate_gate_scores), the SDK's output checks (output_signals.as_checks) and their own
+# checks. These helpers give every view of that dict the same rule and wording.
+_CHECK_TEXT_CODE = {
+    **{g: f"gate_{g.lower()}" for g in "ABCDEFG"},
+    "numeric_grounding": "figures_unsupported",
+    "quote_grounding": "quotes_unsupported",
+    "term_consistency": "terms_suspect",
+    "slide_count": "format_slide_count",
+}
+
+
+def check_status(check: Any) -> str | None:
+    """One stored check's state.
+
+    ``"fail"`` (not passed, including a Gate in its warning band), ``"warn"`` (a conditional pass,
+    a passed check with a warning, or an advisory check that warned), ``"ok"`` or
+    ``"not_measured"``; None for something that is not a check (not a dict)."""
+    if not isinstance(check, dict):
+        return None
+    if check.get("not_measured"):
+        return "not_measured"
+    if check.get("advisory"):
+        return "warn" if check.get("status") == "warn" else "ok"
+    if check.get("passed") is False:
+        return "fail"
+    if check.get("conditional") or check.get("status") == "warn":
+        return "warn"
+    return "ok"
+
+
+def _examples(check: dict[str, Any]) -> list[str]:
+    raw: list[Any] = [
+        *(u.get("text") for u in check.get("unsupported") or [] if isinstance(u, dict)),
+        *(u.get("found") for u in check.get("suspects") or [] if isinstance(u, dict)),
+        *(check.get("missing") or []),
+        *(w.get("word") for w in check.get("words") or [] if isinstance(w, dict)),
+        *(f.get("test") for f in check.get("failures") or [] if isinstance(f, dict)),
+        *(check.get("unassigned") or []),
+    ]
+    return [str(x) for x in raw if x][:3]
+
+
+def check_texts(locale: str = "ko") -> dict[str, dict[str, str]]:
+    """``{"title": {code: …}, "help": {code: …}}`` for the stored check codes the SDK owns
+    (Gates A–G, ``numeric_grounding``, ``quote_grounding``, ``term_consistency``, ``slide_count``) —
+    for a host UI that renders stored checks itself."""
+    titles, helps = {}, {}
+    for code, text_code in _CHECK_TEXT_CODE.items():
+        title, help_ = _text(text_code, locale)
+        titles[code], helps[code] = title, help_
+    return {"title": titles, "help": helps}
+
+
+def check_findings(
+    checks: dict[str, Any] | None,
+    *,
+    titles: dict[str, str] | None = None,
+    helps: dict[str, str] | None = None,
+    skip: set[str] | frozenset[str] = frozenset(),
+    locale: str = "ko",
+) -> list[dict[str, Any]]:
+    """The "what to check" items of a stored checks dict, in dict order — the same rule
+    (:func:`check_status` is ``fail`` or ``warn``) for every view. SDK codes get the SDK's wording;
+    ``titles`` / ``helps`` word the host's own codes. Keys starting with ``_`` and ``skip`` are
+    ignored. Each item: ``code``, ``severity``, ``gate``, ``title``, ``help``, ``examples``,
+    ``note`` (a conditional pass's note), ``expected`` / ``actual`` (slide counts)."""
+    if locale not in LOCALES:
+        raise ValueError(f"locale must be one of {LOCALES}")
+    sdk = check_texts(locale)
+    out = []
+    for code, check in (checks or {}).items():
+        if str(code).startswith("_") or code in skip:
+            continue
+        status = check_status(check)
+        if status not in ("fail", "warn"):
+            continue
+        out.append(
+            {
+                "code": code,
+                "severity": status,
+                "gate": code if code in GATE_TITLES else None,
+                "title": sdk["title"].get(code) or (titles or {}).get(code) or code,
+                "help": sdk["help"].get(code) or (helps or {}).get(code) or "",
+                "examples": _examples(check),
+                "note": check.get("note") if check.get("conditional") else None,
+                "expected": check.get("expected"),
+                "actual": check.get("actual"),
+                "measured": check.get("score"),
+            }
+        )
+    return out
+
+
 def reason_text(reason_code: str | None, locale: str = "ko") -> str | None:
     """The wording for a ``measurement.reason_code`` (None when the SDK has none for it)."""
     if locale == "ko":
@@ -374,6 +469,9 @@ __all__ = [
     "FORMAT_TITLES",
     "GATE_TITLES",
     "LOCALES",
+    "check_findings",
+    "check_status",
+    "check_texts",
     "not_measured",
     "output_findings",
     "reason_text",
