@@ -2,7 +2,7 @@
 
 Using the dashboard · Phoenix OTEL real-time monitoring.
 
-**v1.3.3 | Python 3.8+**
+**v1.3.4 | Python 3.8+**
 
 ---
 

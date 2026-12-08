@@ -498,3 +498,50 @@ def test_consecutive_failures_use_the_newest_rules():
     )
     assert consecutive_failures([rec(1, False), rec(2, True)]) == 0
     assert consecutive_failures([]) == 0
+
+
+# ---------- v1.3.4: a verified failure is not complete ----------
+
+
+def test_verified_failure_lowers_tcr_and_gate_c(tmp_path):
+    def run_one(output):
+        m = PerformanceMonitor(
+            output_dir=str(tmp_path / str(len(output))),
+            output_checks=True,
+            gate_c_include_sla=False,
+        )
+
+        @_deco(m, task_type="qa", question_arg="question")
+        def run(question):
+            return output
+
+        run("3분기 출장비 총액과 건수를 알려줘")
+        report = m.generate_report()
+        return (
+            m.tasks[-1],
+            report.extra_metrics["harness_groups"]["C"]["score"],
+            report.accuracy_metrics["tcr"]["tcr"],
+        )
+
+    task, c, tcr = run_one(
+        "회의록 작성 요령: 목적과 참석자, 결정 사항을 정리하고 다음 할 일을 적습니다."
+    )
+    assert task.extra["output_signals"]["failure"] == "off_topic" and task.completion_score == 0.0
+    assert c == 0.0 and tcr == 0.0
+    good_task, good_c, good_tcr = run_one(ANSWER)
+    assert good_task.completion_score == 1.0 and good_c == 1.0 and good_tcr == 100.0
+
+
+def test_everyday_period_words_are_not_broken_terms():
+    from agent_evaluator.grounding import term_suspects
+
+    evidence = (
+        "전분기 대비 매출이 늘었다. "
+        * 4
+        + "3분기 영업이익은 전분기 대비 12% 늘었고 인건비는 줄었다. "
+        "발표 노트는 회의 전에 공유한다. 1분기 착수 보고는 팀장이 한다."
+    )
+    good = "3분기가 끝나 분기 종료 보고를 한다. 영업이익은 전기 대비 12% 늘었다."
+    assert term_suspects(good, evidence) == []
+    bad = "1분 착수 보고는 팀장이 한다. 발포 노트는 회의 전에 공유한다."  # real slips are still caught
+    assert {s["found"] for s in term_suspects(bad, evidence)} == {"1분", "발포"}

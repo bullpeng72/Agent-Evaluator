@@ -2,7 +2,7 @@
 
 The full decorator API reference · 24 framework integrations · comparison with other evaluation tools.
 
-**v1.3.3 | Python 3.8+**
+**v1.3.4 | Python 3.8+**
 
 ---
 

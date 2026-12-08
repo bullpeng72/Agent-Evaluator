@@ -430,6 +430,16 @@ def _meaningful_neighbor(word: str) -> bool:
     return len(re.sub(r"[0-9]", "", word)) >= 2
 
 
+# v1.3.4: everyday business words that are complete on their own — not a longer evidence word with a
+# syllable lost ("분기" is not "전분기" broken; "전기 대비" is the accounting "prior period").
+# Measured on a production golden report (2026-12-08): both raised a false "term differs" warning.
+_COMMON_TERMS = frozenset({
+    "분기", "반기", "전기", "당기", "차기", "전년", "금년", "내년",
+    "전월", "당월", "익월", "연간", "월간", "주간", "일간", "연도",
+    "회계", "예산", "실적", "목표", "매출", "비용", "이익", "손실",
+})
+
+
 def term_suspects(text: str, evidence: str | None) -> list[dict] | None:
     """(찾은 낱말, 근거의 낱말, 문맥) 목록. 근거에 한국어가 거의 없으면 None(검사 불가)."""
     ev_words = _words(evidence or "")
@@ -450,7 +460,7 @@ def term_suspects(text: str, evidence: str | None) -> list[dict] | None:
     suspects: list[dict] = []
     seen: set[tuple[str, str]] = set()
     for i, w in enumerate(out_words):
-        if w in vocab or not _comparable(w):
+        if w in vocab or w in _COMMON_TERMS or not _comparable(w):
             continue
         ctx = set()
         if i > 0 and _meaningful_neighbor(out_words[i - 1]):

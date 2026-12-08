@@ -60,6 +60,10 @@ def with_outcome(task: Any, *, verified: bool, success: bool | None = None) -> A
     changes: dict[str, Any] = {"extra": extra}
     if success is not None:
         changes["success"] = bool(success)
+        # v1.3.4: a verified failure is not complete — TCR and Gate C count completion_score, so a
+        # failed output left at 1.0 read as "complete" (Gate C 1.0 for an off-topic answer)
+        if not success and hasattr(task, "completion_score"):
+            changes["completion_score"] = 0.0
     return _copy(task, **changes)
 
 

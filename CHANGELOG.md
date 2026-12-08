@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.3.4 (2026-12-08) — a verified failure is not complete; everyday period words are not broken terms
+
+Found while re-tuning a production host's evaluation bars on its Korean golden set (15 outputs labelled by people).
+
+- 🐛 **TCR and Gate C counted failed outputs as complete** — since 1.3.0 `output_checks` marks an undelivered result as a verified failure (`success=False`), but TCR and Gate C count `completion_score`, which stayed 1.0: an off-topic, looping or cut-off answer scored Gate C 1.0 and TCR 100%. `task_transforms.with_outcome(success=False)` now also sets `completion_score` to 0 (golden set: Gate C 1.0 for good outputs, 0 for every verified failure).
+- 🐛 **Term check false alarms** — `grounding.term_suspects` flagged everyday business words as an evidence term with a syllable lost ("분기" for "전분기", the accounting "전기 대비" for "전분기 대비"). Common period / business words complete on their own are no longer compared; real slips ("1분기" → "1분", "발표" → "발포") are still caught.
+- ✅ 2 new tests.
+
 ## v1.3.3 (2026-12-08) — one rule and one wording for stored checks
 
 The production host still had four copies of the "is this a finding?" rule (screen, approval helper, report, calibration), a second set of Korean texts, and code that re-derived the SDK's output-check scores into its stored shape. Each now comes from the SDK.
