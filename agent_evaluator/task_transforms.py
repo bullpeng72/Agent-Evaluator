@@ -20,6 +20,7 @@ These helpers return a modified copy and are meant to be used from a ``pre_recor
 
 Every helper accepts a ``TaskResult`` (frozen dataclass) and never mutates it.
 """
+
 from __future__ import annotations
 
 import dataclasses
@@ -72,15 +73,17 @@ def with_sla_class(task: Any, sla_class: str | None) -> Any:
     from agent_evaluator.gates.gate_d_performance.evaluators import eval_sla
 
     extra = _extra(task)
-    old = extra.get("sla") if isinstance(extra.get("sla"), dict) else {}
+    _old = extra.get("sla")
+    old: dict[str, Any] = _old if isinstance(_old, dict) else {}
     seconds = getattr(task, "execution_time", None) or old.get("execution_time_s") or 0.0
     tokens = getattr(task, "tokens_used", None) or {}
     if isinstance(tokens, dict):
         total_tokens = tokens.get("input", 0) + tokens.get("output", 0)
     else:
         total_tokens = tokens or 0
-    extra["sla"] = eval_sla(float(seconds), total_tokens, old.get("cost_usd"),
-                            SLAConfig(sla_class=sla_class))
+    extra["sla"] = eval_sla(
+        float(seconds), total_tokens, old.get("cost_usd"), SLAConfig(sla_class=sla_class)
+    )
     return _copy(task, extra=extra)
 
 
@@ -97,4 +100,68 @@ def with_pricing(task: Any, pricing: dict[str, float] | str) -> Any:
     return _copy(task, extra=extra)
 
 
-__all__ = ["UNKNOWN_PRICING", "with_outcome", "with_pricing", "with_scoring_text", "with_sla_class"]
+def check_output(
+    task: Any, options: dict[str, Any] | None = None, *, request: str | None = None
+) -> Any:
+    """v1.3.0 — check one production output and record what was found (``output_checks=True`` runs
+    this for every task; a ``pre_record`` hook may call it too).
+
+    * the result is not delivered (empty, generation loop, work notes / thinking aloud, cut-off
+      markup, off-topic, figures that contradict the evidence) → a *verified failure* for Gate A;
+    * HTML documents and fragments (a slide deck ``<main><section>``) are scored on their
+      visible text;
+    * the request's content keywords — not its shape words ("10장으로", "HTML", "표로") — become the
+      expected elements when none were given, and the outcome counts as verified;
+    * shape instructions are checked against the output's structure.
+
+    Findings go to ``extra["output_signals"]``: ``{"failure", "failure_text", "kind", "format",
+    "figures"}``. ``options`` is the ``record_task`` options dict (``context`` is the evidence).
+    """
+    from agent_evaluator import output_signals as sig
+    from agent_evaluator.core.trackers.layer1 import request_keywords
+
+    options = options if options is not None else {}
+    raw = getattr(task, "response", None)
+    raw = raw if isinstance(raw, str) else ("" if raw is None else str(raw))
+    req = request if request is not None else (getattr(task, "question", None) or "")
+    evidence = (
+        options.get("context")
+        or getattr(task, "context", None)
+        or (_extra(task).get("context") or "")
+    )
+    reason = sig.failure_reason(raw, req, str(evidence or ""))
+    kind = "deck" if sig.slide_count(raw) >= 2 else ("markup" if sig.is_markup(raw) else "text")
+    found = {
+        "failure": reason,
+        "failure_text": sig.FAILURE_REASONS.get(reason) if reason else None,
+        "kind": kind,
+        "format": sig.check_format(sig.format_constraints(req), raw),
+        "figures": sig.unsupported_figures(raw, str(evidence or ""), req),
+    }
+    if kind != "text":
+        task = with_scoring_text(task, sig.visible_text(raw))
+    if req and not options.get("expected_elements"):
+        skip = sig.format_words(req)
+        keys = [k for k in request_keywords(req) if k.lower() not in skip]
+        if keys:
+            options["expected_elements"] = keys
+    extra = _extra(task)
+    extra["output_signals"] = found
+    task = _copy(task, extra=extra)
+    if reason:
+        # not a delivered result — score it as no answer (quality 0), the raw length stays in
+        # extra["raw_response_chars"]
+        return with_outcome(with_scoring_text(task, ""), verified=True, success=False)
+    if options.get("expected_elements") and "outcome_verified" not in extra:
+        return with_outcome(task, verified=True)
+    return task
+
+
+__all__ = [
+    "UNKNOWN_PRICING",
+    "check_output",
+    "with_outcome",
+    "with_pricing",
+    "with_scoring_text",
+    "with_sla_class",
+]

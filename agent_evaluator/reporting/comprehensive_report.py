@@ -5,7 +5,6 @@ Harness Gate A–G 중심 구조 (v0.8.2+)
 from __future__ import annotations
 
 import contextvars
-
 import json
 import math
 import re
@@ -228,10 +227,15 @@ def _pct(v: Any, scale: float = 1.0) -> str:
 
 # v1.2.2 — per-report options seen by the section builders. Set only for the duration of one
 # generate_comprehensive_html_report() call.
-_REPORT_MODE: contextvars.ContextVar[str] = contextvars.ContextVar("ae_report_mode", default="evalset")
-_ACC_MEASURED: contextvars.ContextVar[bool] = contextvars.ContextVar("ae_acc_measured", default=True)
-_HOST_TARGETS: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar("ae_host_targets",
-                                                                                     default=None)
+_REPORT_MODE: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "ae_report_mode", default="evalset")
+# v1.3.0: the recorded tasks, for the single-output "What to check" list
+_REPORT_TASKS: contextvars.ContextVar[tuple] = contextvars.ContextVar(
+    "ae_report_tasks", default=())
+_ACC_MEASURED: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "ae_acc_measured", default=True)
+_HOST_TARGETS: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar(
+    "ae_host_targets", default=None)
 
 
 def _single_mode() -> bool:
@@ -247,7 +251,8 @@ def _eval_set_only(builder):
 
 
 def _acc_text(acc: Any) -> str:
-    """Accuracy for display — "not measured" when no task had a ground truth (v1.2.2; used to read 0.0%)."""
+    """Accuracy for display — "not measured" when no task had a ground truth
+    (v1.2.2; used to read 0.0%)."""
     return "not measured" if not _ACC_MEASURED.get() else f"{_num(acc, '.1f')}%"
 
 
@@ -381,7 +386,13 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;line-hei
 .footer{margin-top:48px;padding-top:20px;border-top:1px solid #e5e7eb;text-align:center;color:#9ca3af;font-size:12px}
 
 @media print{.container{padding:16px}.gate-section{break-inside:avoid}}
-/* v1.2.2 — phone width: wide tables scroll inside their own box, long text wraps (the page itself never scrolls sideways) */
+/* v1.2.2 — phone width: wide tables scroll inside their own box, long text wraps */
+.findings .fd-list{list-style:none;padding:0;margin:8px 0}
+.findings li{padding:6px 0;border-bottom:1px solid #eee}
+.findings .fd-fail b{color:#c0392b}.findings .fd-warn b{color:#b7791f}
+.findings .fd-ok{color:#2f855a}
+.findings .fd-m{color:#555;font-size:.9em;margin-left:6px}
+.findings .fd-nm{margin-top:8px;color:#555}
 @media (max-width:640px){.container{padding:14px}table{display:block;max-width:100%;overflow-x:auto}
 pre,code{white-space:pre-wrap;word-break:break-word}.meta{flex-wrap:wrap;gap:6px}h1{font-size:1.35rem}}
 
@@ -821,7 +832,8 @@ def _build_score_breakdown(gate_key: str, harness_group: dict) -> str:
         except (TypeError, ValueError):
             _bar = 10.0
         _bar_txt = f"{_bar:g}s"
-        _bar_note = ("10s default bar (no SLA p95 set)" if details.get("p95_threshold_s") in (None, 10.0)
+        _default_bar = details.get("p95_threshold_s") in (None, 10.0)
+        _bar_note = ("10s default bar (no SLA p95 set)" if _default_bar
                      else f"SLA p95 bar {_bar_txt}")
         if p95f is not None and p95f > 0:
             c_p95 = max(0.0, 1.0 - min(1.0, p95f / max(_bar, 1.0)))
@@ -1601,7 +1613,7 @@ def _build_gate_d(latency_stats: dict, token_stats: dict, harness_d: dict | None
             _cpt = _total_cost / _n
 
         if token_stats.get("cost_known") is False:  # v1.2.2: priced "unknown" — never guess a price
-            _cost = lambda _v: "unknown"  # noqa: E731
+            _cost = lambda v: "unknown"  # noqa: E731, ARG005
         tok_kpis = (
             f'<div class="kpi"><div class="kpi-lbl">Total Tokens</div>'
             f'<div class="kpi-val">{int(token_stats.get("total_tokens") or 0):,}</div></div>'
@@ -1654,7 +1666,8 @@ def _build_cost_economics(tasks: list[Any] | None, current: dict[str, Any] | Non
     """P16: cost per *successful* task + waste + retry burn + scale projection."""
     if not tasks:
         return ""
-    if (token_stats or {}).get("cost_known") is False:  # v1.2.2: no task had a price — no guessed costs
+    # v1.2.2: no task had a price — no guessed costs
+    if (token_stats or {}).get("cost_known") is False:
         return ""
     try:
         from agent_evaluator.reporting.insights import _cost_economics_section
@@ -2275,7 +2288,9 @@ def _norm_task_for_case(t: Any) -> dict[str, Any]:
         "completion_score": _safe_float(get("completion_score"), None),
         # v1.2.2: accuracy_score defaults to 0 when nothing was compared — only a task with a
         # ground truth has a measured accuracy (else "low accuracy (0%)" was reported).
-        "accuracy_score": (_safe_float(get("accuracy_score"), None) if get("ground_truth") else None),
+        "accuracy_score": (
+            _safe_float(get("accuracy_score"), None) if get("ground_truth") else None
+        ),
         "execution_time": _safe_float(get("execution_time"), None),
         "question": get("question") or "",
         "response": get("response") or "",
@@ -6791,7 +6806,8 @@ def _build_conclusion(total_tasks: int, tcr: float, acc: float,
         f'<div class="ibox ok">'
         f'<p><strong>Grade:</strong> {grade}{_conf}</p>'
         f'<p><strong>Total Tasks:</strong> {total_tasks}</p>'
-        f'<p><strong>TCR:</strong> {_num(tcr, ".1f")}% | <strong>Accuracy:</strong> {_acc_text(acc)} | '
+        f'<p><strong>TCR:</strong> {_num(tcr, ".1f")}% | '
+        f'<strong>Accuracy:</strong> {_acc_text(acc)} | '
         f'<strong>{_hall_label}:</strong> {_hall_str}</p>'
         f'{_ci_line}'
         f'{_gate_line}'
@@ -7026,7 +7042,8 @@ def _next_action(insights: dict[str, Any] | None) -> dict[str, Any] | None:
                     "note": "Every measured Gate met its target.", "targets_line": targets_line}
         if dr is False:
             return {"cls": "warn", "title": "Too little signal — have a person review this output",
-                    "command": "", "note": "Only a few components could be measured for this output.",
+                    "command": "",
+                    "note": "Only a few components could be measured for this output.",
                     "targets_line": targets_line}
         return {"cls": "fail", "title": "Review this output",
                 "command": "", "note": (f"Below target: {_flagged}. " if _flagged else "")
@@ -7083,6 +7100,53 @@ def _build_next_action(insights: dict[str, Any] | None,
         f'<p class="na-src">{_esc(na["targets_line"])}</p>'
         + _cmd_block(na["command"], na["note"]) + '</div>'
     )
+
+
+def _build_findings(harness_groups: dict[str, Any] | None) -> str:
+    """v1.3.0 — single-output mode: one list of what to check (output checks + Gates below target),
+    each with what was measured and a link to its section; Gates not measured are listed
+    with why."""
+    if not _single_mode():
+        return ""
+    from agent_evaluator.findings import not_measured, output_findings
+    from agent_evaluator.utils.targets import load_targets
+
+    targets = _HOST_TARGETS.get() or load_targets()
+    found = output_findings(harness_groups, list(_REPORT_TASKS.get()), targets)
+    skipped = not_measured(harness_groups)
+    if not found and not skipped:
+        return ""
+
+    def _num(v: Any) -> str:
+        if isinstance(v, float):
+            return f"{v:.2f}"
+        return _esc(", ".join(map(str, v)) if isinstance(v, list) else str(v))
+
+    items = []
+    for f in found:
+        meas = ""
+        if f["measured"] is not None or f["target"] is not None:
+            _measured = _num(f["measured"]) if f["measured"] is not None else "—"
+            _target = f' · target {_num(f["target"])}' if f["target"] is not None else ""
+            meas = f' <span class="fd-m">measured {_measured}{_target}</span>'
+        figs = (f["detail"] or {}).get("figures")
+        if figs:
+            meas += f' <span class="fd-m">not in the evidence: {_num(figs)}</span>'
+        link = f' <a href="#{f["anchor"]}">details</a>' if f.get("anchor") else ""
+        _mark = "&#10007;" if f["severity"] == "fail" else "&#9888;"
+        items.append(f'<li class="fd-{f["severity"]}"><b>{_mark}</b> '
+                     f'{_esc(f["title"])}{meas}{link}</li>')
+    if not items:
+        items.append('<li class="fd-ok">&#10003; Nothing to check — '
+                     'every measured item met its target.</li>')
+    nm = "".join(f'<li>Gate {s_["gate"]}: {_esc(s_["reason"] or s_["state"])}</li>'
+                 for s_ in skipped)
+    return ('<div class="gate-section findings" id="findings"><h2>What to check</h2>'
+            f'<ul class="fd-list">{"".join(items)}</ul>'
+            + (f'<details class="fd-nm"><summary>Not measured for this output '
+               f'({len(skipped)})</summary>'
+               f'<ul>{nm}</ul></details>' if skipped else "")
+            + '</div>')
 
 
 def _build_spec_frontmatter(insights: dict[str, Any] | None) -> str:
@@ -7583,6 +7647,7 @@ def _assemble_report_body(ctx: dict[str, Any]) -> list[str]:
         _build_executive_summary(hg, ctx["diag_result"], ctx["tcr"], ctx["acc"],
                                  ctx["total_tasks"], ctx["ci_data"], g("verdict")),
         _build_next_action(ins, hg),
+        _build_findings(hg),
         _eval_set_only(_build_spec_frontmatter)(ins),
         _eval_set_only(_build_regression_check)(ins),
         _eval_set_only(_build_readiness)(g("readiness")),
@@ -7721,9 +7786,11 @@ def generate_comprehensive_html_report(monitor, baseline: dict[str, Any] | None 
     tok_mode = _REPORT_MODE.set(mode)
     tok_targets = _HOST_TARGETS.set(_coerce(targets) if targets else None)
     tok_acc = _ACC_MEASURED.set(True)
+    tok_tasks = _REPORT_TASKS.set(tuple(getattr(monitor, "tasks", None) or ()))
     try:
         return _generate_comprehensive_html_report(monitor, baseline, cohort)
     finally:
+        _REPORT_TASKS.reset(tok_tasks)
         _REPORT_MODE.reset(tok_mode)
         _HOST_TARGETS.reset(tok_targets)
         _ACC_MEASURED.reset(tok_acc)
@@ -7987,7 +8054,8 @@ def _generate_comprehensive_html_report(monitor, baseline: dict[str, Any] | None
         from agent_evaluator.reporting.insights import build_insights as _build_insights
         try:
             from agent_evaluator.utils.targets import load_targets
-            _targets = _HOST_TARGETS.get() or load_targets()  # v1.2.2 host targets, else .aoo/targets.json
+            # v1.2.2 host targets, else .aoo/targets.json
+            _targets = _HOST_TARGETS.get() or load_targets()
         except Exception:
             _targets = None
         try:

@@ -83,6 +83,9 @@ _BUILTIN = (
                 not_applicable_gates={"G": "code output — explanations in prose are not expected"}),
     EvalProfile("structured", "JSON / tables / extracted fields", sla_class="single_call",
                 not_applicable_gates={"G": "structured output — no prose to explain"}),
+    EvalProfile("deck", "Slide decks (HTML <section> slides)", judge_criteria=(),
+                sla_class="multi_call",
+                not_applicable_gates={"G": "slide deck — slides carry no reasoning sentences"}),
     EvalProfile("message", "Short messages and replies", sla_class="single_call",
                 not_applicable_gates={"G": "short messages — no reasoning expected"}),
     EvalProfile("review", "Reviews and assessments with a verdict",
@@ -144,8 +147,8 @@ def resolve_profile(profile: str | EvalProfile | None) -> EvalProfile | None:
 _RE_FENCE = re.compile(r"```.*?(?:```|\Z)", re.DOTALL)
 _RE_HEADING = re.compile(r"^\s{0,3}#{1,6}\s+\S", re.MULTILINE)
 _RE_TABLE_LINE = re.compile(r"^\s*\|.*\|\s*$", re.MULTILINE)
-_DETECT_ORDER = ("multi_agent", "tool_use", "rag", "code", "structured", "document", "message",
-                 "qa")
+_DETECT_ORDER = ("deck", "multi_agent", "tool_use", "rag", "code", "structured", "document",
+                 "message", "qa")
 
 
 def _looks_json(text: str) -> bool:
@@ -180,6 +183,15 @@ def detect_task_kind(task: Any) -> str:
     if str(getattr(task, "context", None) or extra.get("context") or "").strip():
         return "rag"
     text = str(getattr(task, "response", None) or "")
+    from agent_evaluator import output_signals as _sig  # noqa: PLC0415
+
+    _sig_raw = extra.get("output_signals") if isinstance(extra, dict) else None
+    signals: dict[str, Any] = _sig_raw if isinstance(_sig_raw, dict) else {}
+    if signals.get("kind") == "deck" or _sig.slide_count(text) >= 2:
+        return "deck"  # v1.3.0
+    raw_chars = extra.get("raw_response_chars") if isinstance(extra, dict) else None
+    if signals.get("kind") == "markup" and raw_chars and len(text) / raw_chars < 0.35:
+        return "structured"  # v1.3.0: markup-heavy HTML (scored on its visible text)
     visible = len(re.sub(r"\s+", "", text))
     if not visible:
         return "qa"

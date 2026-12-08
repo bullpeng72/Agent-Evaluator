@@ -108,7 +108,8 @@ def _task_reason(t: dict[str, Any]) -> str:
         return f"error: {errs[0]}"
     bits = []
     comp = _safe_float(t.get("completion_score"))
-    acc = _safe_float(t.get("accuracy_score")) if t.get("ground_truth") else None  # v1.2.2: measured only
+    # v1.2.2: accuracy counts only when measured against a ground truth
+    acc = _safe_float(t.get("accuracy_score")) if t.get("ground_truth") else None
     if comp is not None and comp < 0.75:
         bits.append(f"incomplete ({comp * 100:.0f}%)")
     if acc is not None and acc < 0.7:

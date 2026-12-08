@@ -2,7 +2,7 @@
 
 The full decorator API reference · 24 framework integrations · comparison with other evaluation tools.
 
-**v1.2.2 | Python 3.8+**
+**v1.3.0 | Python 3.8+**
 
 ---
 
@@ -603,6 +603,43 @@ flush_conversation("user_123")
 | Agent security verification (prompt injection, privilege escalation) | **Agent Evaluator** |
 | Agentic behavior analysis (tool F1, retry, multi-agent) | **Agent Evaluator** |
 | Measure all native metrics with no extra API cost | **Agent Evaluator** |
+
+---
+
+## 15. Evaluating production outputs (host integration, v1.2.2+)
+
+A product that evaluates every AI output as it is produced (one output at a time, not an eval set)
+uses these official extension points instead of patching the monitor:
+
+| Need | API (version) |
+|------|---------------|
+| Adjust a task before it is scored | `PerformanceMonitor(pre_record=[fn])` / `monitor.add_pre_record(fn)` — `fn(task, options) -> task`; `options` (`ground_truth`, `context`, `expected_elements`) is editable (1.2.2) |
+| Change a frozen `TaskResult` | `agent_evaluator.task_transforms`: `with_scoring_text`, `with_outcome`, `with_sla_class`, `with_pricing` (`"unknown"` = never guess a price) (1.2.2) |
+| Count latency once | `PerformanceMonitor(gate_c_include_sla=False)` — Gate D only (1.2.2) |
+| Check that a result was delivered | `PerformanceMonitor(output_checks=True)` — empty / loop / work notes / cut-off HTML / off-topic / figures contradicting `context` → verified Gate A failure; HTML scored on visible text; slide / line / table requests checked (1.3.0) |
+| Short follow-up messages | `output_signals.effective_request(current, earlier_newest_first)` (1.3.0) |
+| One "what to check" list for a UI | `findings.output_findings(harness_groups, monitor.tasks, targets)` and `findings.not_measured(harness_groups)` (1.3.0) |
+| A report for one output | `generate_comprehensive_html_report(monitor, mode="single", targets={...})` — no deploy verdict or eval-set sections; "What to check" card (1.2.2 / 1.3.0) |
+
+```python
+from agent_evaluator import PerformanceMonitor, agent_eval
+from agent_evaluator.findings import output_findings
+from agent_evaluator.task_transforms import with_pricing
+
+monitor = PerformanceMonitor(
+    output_checks=True, gate_c_include_sla=False,
+    pre_record=[lambda task, options: with_pricing(task, "unknown")],
+)
+
+@agent_eval(monitor, task_type="qa", question_arg="question")
+def answer(question):
+    return my_agent(question)
+
+answer("3분기 출장비 총액과 건수를 알려줘")
+hg = monitor.generate_report().extra_metrics["harness_groups"]
+for f in output_findings(hg, monitor.tasks, {"gate_default": 0.7, "gates": {}}):
+    print(f["severity"], f["code"], f["title"], f["measured"], f["target"])
+```
 
 ---
 

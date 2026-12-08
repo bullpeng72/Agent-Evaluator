@@ -1,5 +1,21 @@
 # Changelog
 
+## v1.3.0 (2026-12-08) — production output checks, a "what to check" list and a slide-deck profile
+
+The checks a Korean human/AI work platform ran on its side before handing outputs to the SDK are now part of the SDK, so the host no longer computes completion, visible text, request keywords or slide counts itself. All new behaviour is opt-in; defaults are unchanged.
+
+- ✨ **`PerformanceMonitor(output_checks=True)`** (runs after the `pre_record` hooks; also `task_transforms.check_output` for a hook):
+  - an output that is not a delivered result — empty, a generation loop, work notes / thinking aloud instead of the result, HTML cut off before the end, off-topic (none of three or more request keywords), or figures that contradict the evidence (`record_task(context=…)`) — is a **verified Gate A failure** and is scored as no answer;
+  - HTML documents *and fragments* (a deck `<main><section>…`) are scored on their visible text;
+  - the request's content keywords, without shape words ("10장으로", "HTML", "표로", "3줄"), become the expected elements, and the outcome counts as verified;
+  - shape instructions are checked against the structure: slide count (exact), line count (±1, or a section of that many lines such as a "3줄 요약"), table;
+  - findings are kept in `task.extra["output_signals"]` (`failure`, `failure_text`, `kind`, `format`, `figures`).
+- ✨ **`agent_evaluator.output_signals`** — the pure functions behind it: `failure_reason`, `visible_text`, `is_markup`, `slide_count`, `format_constraints` / `check_format` / `format_words`, `unsupported_figures` (numbers with a unit that are neither in the evidence nor one calculation away; citation markers and dates ignored) and `effective_request` (a short follow-up such as "C-Level 수준, 10장으로 구성" is judged together with the earlier request).
+- ✨ **`agent_evaluator.findings`** — `output_findings(harness_groups, tasks, targets)` merges output-check failures, shape mismatches, unsupported figures and Gates below target into one list (`code`, `severity`, `gate`, `title`, `measured`, `target`, `detail`, `anchor`), failures first; an output-check failure replaces the Gate A finding it explains. `not_measured(harness_groups)` lists the Gates left out and why.
+- ✨ **`deck` profile** — slide decks are detected (`detect_task_kind`) and Gate G is not applicable (slides carry no reasoning sentences); markup-heavy HTML is detected as `structured`.
+- ✨ **Single-output report** — `mode="single"` shows a "What to check" card right after the verdict: each finding with what was measured, the target, the figures not found in the evidence and a link to its Gate section, plus the Gates not measured and why.
+- ✅ Korean business golden set with output checks: **14 of 15** judged right (`tests/test_v130_output_signals.py`); `bad_wrong_numbers` stays a strict xfail — its wrong figures are one sum / difference away from the evidence. 15 new tests.
+
 ## v1.2.2 (2026-12-08) — host integration without workarounds: pre-record hooks, per-task pricing, report targets & single-output mode
 
 Driven by a production Korean human/AI work platform that evaluates every AI output as it is produced (online, one output at a time). To get usable results it had to replace `record_task`, rebuild frozen `TaskResult`s with `dataclasses.replace`, overwrite `token_tracker.pricing` and wrap `utils.targets.load_targets`. Each now has an official replacement; defaults are unchanged.

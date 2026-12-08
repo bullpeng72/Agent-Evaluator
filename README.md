@@ -3,7 +3,7 @@
 [![PyPI version](https://img.shields.io/pypi/v/agent-evaluator.svg)](https://pypi.org/project/agent-evaluator/)
 [![Python Version](https://img.shields.io/badge/python-3.8%2B-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Version](https://img.shields.io/badge/version-1.2.2-brightgreen.svg)](https://github.com/bullpeng72/Agent-Evaluator)
+[![Version](https://img.shields.io/badge/version-1.3.0-brightgreen.svg)](https://github.com/bullpeng72/Agent-Evaluator)
 
 **Harness Engineering evaluation SDK that judges AI agent deployment readiness through 7 Gates.**
 
@@ -294,13 +294,14 @@ agent_evaluator/
                       #   opencode, claude)
 
 Evaluator_Examples/   # 32 example files (ch01–ch32)
-tests/                # 5,687+ test functions
+tests/                # 5,702+ test functions
 ```
 
 ---
 
 ## Changelog
 
+- **v1.3.0** (2026-12-08) — Production output checks: `PerformanceMonitor(output_checks=True)` makes an undelivered result (empty, generation loop, work notes / thinking aloud, cut-off HTML, off-topic, figures that contradict the evidence) a verified Gate A failure, scores HTML decks on their visible text, uses the request's content keywords (not shape words like "10장으로") as expected elements and checks slide / line counts and tables. New `agent_evaluator.output_signals` (incl. `effective_request` for short follow-ups), `agent_evaluator.findings.output_findings` (one "what to check" list), a `deck` profile (Gate G not applicable) and a "What to check" card in `mode="single"` reports. Korean business golden set: 14/15 right with output checks. Default behaviour unchanged.
 - **v1.2.2** (2026-12-08) — Host integration without workarounds: `pre_record` hooks and `agent_evaluator.task_transforms` (scoring text, verified outcome, SLA class, per-task pricing); unknown prices are never guessed ("Total Cost unknown", no cost projection); `gate_c_include_sla=False` leaves latency to Gate D; report `targets=` / `mode="single"` (one production output — no deploy verdict, eval-set sections or CLI commands); accuracy "not measured" without a ground truth; Gate D formula shows the real latency bar; phone-width layout; Korean business golden set.
 - **v1.2.1** (2026-12-07) — Patch: the LLM judge's explainability score now reaches Gate G — 1.2.0 read it from the wrong key (`scores.explainability` instead of `scores.criteria_scores.explainability`) and the running Gate G aggregate averaged only the marker check, so turning the judge on never changed Gate G. Scoring change only with the judge on and `"explainability"` in `judge_criteria`.
 - **v1.2.0** (2026-12-07) — Scoring precision & flexibility (`overall.scoring_version = "1.2"`): verified-outcome Gate A TCR; non-answers score 0 completeness; per-Gate isolation and measurement states (`measured` / `not_applicable` / `no_data` / `error`, `overall.coverage`); LLM judge on Ollama / OpenAI-compatible servers / a host `call_fn`; Gate G graded over prose (code / tables not applicable, judge `explainability` blend); language packs; Gate B claimed-vs-actual tool use; SLA classes; evaluation profiles (`profile="auto"`); Gate-verdict calibration against human labels.

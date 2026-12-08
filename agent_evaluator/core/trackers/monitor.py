@@ -433,6 +433,13 @@ class PerformanceMonitor:
         # latency; a host that shows both Gates can set False so one slow answer is not reported
         # twice (C then measures completion and the reliability components only).
         gate_c_include_sla: bool = True,
+        # v1.3.0: check every output before it is scored
+        # (agent_evaluator.task_transforms.check_output) —
+        # an undelivered result (empty, loop, work notes, cut-off markup, off-topic, figures that
+        # contradict the evidence) is a verified failure, HTML is scored on its visible text, the
+        # request's content keywords are the expected elements, and shape instructions ("10장으로")
+        # are checked. Findings: task.extra["output_signals"]. Runs after the pre_record hooks.
+        output_checks: bool = False,
     ):
         """
         Initialize Performance Monitor
@@ -650,6 +657,7 @@ class PerformanceMonitor:
         self._gate_c_tcr_weight = max(0.0, min(1.0, float(gate_c_tcr_weight)))
         self._gate_c_include_sla = bool(gate_c_include_sla)
         self._pre_record: list[Callable[[Any, dict[str, Any]], Any]] = list(pre_record or [])
+        self._output_checks = bool(output_checks)
         self._gate_b_loop_weight = max(0.0, min(1.0, float(gate_b_loop_weight)))
         # SPEC-002: 전 Gate 공통 최소 표본 가드 기본값
         self._min_samples_default = max(1, int(min_samples_default))
@@ -1905,10 +1913,15 @@ class PerformanceMonitor:
         """
         # v1.2.2: host pre-record hooks (see `pre_record`) — official extension point instead of
         # replacing record_task.
-        if self._pre_record:
+        if self._pre_record or getattr(self, "_output_checks", False):
             _opts: dict[str, Any] = {"ground_truth": ground_truth, "context": context,
                                      "expected_elements": expected_elements}
-            for _hook in self._pre_record:
+            _hooks = list(self._pre_record)
+            if getattr(self, "_output_checks", False):  # v1.3.0 — after the host's own hooks
+                from agent_evaluator.task_transforms import check_output as _check_output
+
+                _hooks.append(_check_output)
+            for _hook in _hooks:
                 _changed = _hook(task_result, _opts)
                 if _changed is not None:
                     task_result = _changed

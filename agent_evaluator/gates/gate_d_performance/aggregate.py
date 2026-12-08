@@ -385,7 +385,8 @@ def compute(
         _d_insufficient.append(sla_warning)
 
     _perf_vals: list[float] = []
-    _p95_threshold_used: float | None = None  # v1.2.2: reported so the HTML formula shows the real bar
+    # v1.2.2: reported so the HTML formula shows the real bar
+    _p95_threshold_used: float | None = None
     # v1.2: sla_latency_exempt — every SLA was sla_class="none"; latency is not part of D.
     if _p95 > 0 and not sla_latency_exempt:
         # SLAConfig.p95_ms 전체 평균을 임계값으로 사용 (태스크별 설정 혼재 시 last-task-wins 방지)
@@ -438,7 +439,9 @@ def compute(
 
     return _g(_d_s, "Performance Contract", {
         "p95_latency_s": round(_p95, 4),
-        "p95_threshold_s": round(_p95_threshold_used, 3) if _p95_threshold_used is not None else None,
+        "p95_threshold_s": (
+            round(_p95_threshold_used, 3) if _p95_threshold_used is not None else None
+        ),
         # calibrated_score 우선 사용 시 두 값 모두 노출 (역추적 가능성 확보)
         "avg_efficiency_calibrated_score": round(avg_eff_calibrated, 4) if avg_eff_calibrated is not None else None,
         "avg_efficiency_ratio": round(avg_eff_ratio, 8) if avg_eff_ratio is not None else None,
