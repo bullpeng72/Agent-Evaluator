@@ -98,7 +98,7 @@ Full Gate reference: [`Docs/05_QUALITY_GATE.md`](https://github.com/bullpeng72/A
   mSPRT always-valid inference (`--sequential`, safe under repeated peeking), or N-way + FDR correction
   (3+ files). → [`Evaluator_Examples/ch29_sequential_ab_test.py`](https://github.com/bullpeng72/Agent-Evaluator/blob/HEAD/Evaluator_Examples/ch29_sequential_ab_test.py)
 - **Machine-readable insight layer + closed improvement loop** — every result JSON carries an
-  `extra_metrics.insights` object (~65 keys: deployment-readiness verdict + `decision_ready`, Path to
+  `extra_metrics.insights` object (~67 keys: deployment-readiness verdict + `decision_ready`, Path to
   Green, failure clustering, paste-ready fix snippets, per-`(gate, change)` track record,
   `lifecycle_phase`, `nondeterminism_repeat`, `eval_set_delta`, `spec_coverage`, `deploy_decision`).
   `agent-eval target` pins your project SLOs, `agent-eval benchmark` an external reference distribution,

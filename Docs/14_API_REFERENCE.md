@@ -1260,8 +1260,7 @@ Configuring `StreamingEvaluator(anomaly_detector=..., alert_handler=engine, anom
 ### SimpleTaskAlertRule & AlertRuleBuilder
 
 ```python
-from agent_evaluator import SimpleTaskAlertRule
-from agent_evaluator.alerts import AlertRuleBuilder
+from agent_evaluator import AlertRuleBuilder, SimpleTaskAlertRule
 
 # Direct creation
 rule = SimpleTaskAlertRule(
@@ -1274,7 +1273,7 @@ rule = SimpleTaskAlertRule(
 
 # Builder factory (recommended)
 rule = AlertRuleBuilder.when_latency_above(
-    threshold=5.0,
+    threshold_seconds=5.0,
     handler=lambda msg, tr: print(f"[ALERT] {msg}"),
     severity="warning",
     cooldown=60,
@@ -1738,7 +1737,7 @@ insights = build_insights(
     with_experiment_metadata=False, repo_path=".",
     partial=False,                 # True -> only the cheap baseline-free subset + `running_verdict`
 )
-# -> a ~62-key JSON-serializable dict. Never raises — a section that can't compute is omitted or null.
+# -> a ~67-key JSON-serializable dict. Never raises — a section that can't compute is omitted or null.
 ```
 
 This re-shapes existing verdicts (`rca.diagnose()`, `utils.confidence`, `ontology.metric_registry`,

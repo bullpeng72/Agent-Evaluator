@@ -254,7 +254,7 @@ Every `save_to_file()` / `eval.save()` writes **two files**:
 
 | File | What it is |
 |------|------------|
-| `<name>.json` | the machine-readable result — every task, all 58 metrics, the Gate A–G scores, and (under `extra_metrics.insights`) a ~62-key deployment-readiness verdict. Consumed by `agent-eval gate` / `diagnose` / the dashboard. |
+| `<name>.json` | the machine-readable result — every task, all 58 metrics, the Gate A–G scores, and (under `extra_metrics.insights`) a ~67-key deployment-readiness verdict. Consumed by `agent-eval gate` / `diagnose` / the dashboard. |
 | `<name>.html` | a **self-contained, server-less report** you can open in any browser or attach to a PR. It opens with a one-line deployment-readiness verdict + confidence badge, then Next actions 1·2·3, a **Path to Green** (the gap to each failing gate + an impact-ordered fix plan), per-gate Score Breakdown, the worst failure cases (each with a tool-call trajectory), and Recommendations with paste-ready `@agent_eval` snippets. Full section list: [`13_OUTPUTS.md` §4](13_OUTPUTS.md#4-static-html-report--single-result). |
 
 Pass `save_to_file("eval", baseline_path="results/prev.json")` and the HTML report adds a regression/new/fixed failure-set diff and prompt/config change attribution.

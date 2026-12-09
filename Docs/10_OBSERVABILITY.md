@@ -563,7 +563,7 @@ setup_otel(service_name="project-name")  # selectable from the top dropdown in t
 ### Datasets tab — golden-dataset management
 
 ```python
-from agent_evaluator.datasets import GoldenSetBuilder
+from agent_evaluator.datasets.builder import GoldenSetBuilder
 
 builder = GoldenSetBuilder(source_dir="results/", output_dir="data/golden_datasets/")
 cases = builder.extract(strategies=["high_value"], max_cases=50)
