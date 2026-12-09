@@ -9,15 +9,20 @@ Data Registry Module
 레지스트리 위치: ~/.agent_evaluator/registry.json
 
 동시성 안전:
-- 파일 락(fcntl/msvcrt)을 사용하여 멀티프로세스 환경에서 안전하게 동작
-- CI/CD 파이프라인, 병렬 테스트 환경에서도 데이터 무결성 보장
+- 읽기·고치기·쓰기 전체를 잠금 파일(registry.lock, fcntl/msvcrt)로 감싸 갱신이 사라지지 않음
+- 저장은 임시 파일에 쓴 뒤 바꿔치기(os.replace) — 읽는 쪽이 빈 파일·반쯤 쓴 파일을 보지 않음
+  (v1.4.1: 예전엔 'w'로 열어 내용을 비운 뒤에 잠가, 여러 프로세스가 동시에 저장하면 JSON이 깨졌다)
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
+import os
 import sys
+import tempfile
 import time
+from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -69,43 +74,46 @@ class DataRegistry:
         """
         try:
             cls.REGISTRY_DIR.mkdir(parents=True, exist_ok=True)
-
-            # 기존 레지스트리 로드
-            registry = cls._load_registry()
-
-            # 프로젝트 이름 자동 감지
-            if project_name is None:
-                project_name = cls._detect_project_name(filepath)
-
-            # 파일 존재 여부 확인
-            file_path = Path(filepath)
-            if not file_path.exists():
-                return False
-
-            # 엔트리 생성
-            entry = {
-                "filepath": str(file_path.resolve()),
-                "project_name": project_name,
-                "registered_at": datetime.now().isoformat(),
-                "last_modified": datetime.fromtimestamp(
-                    file_path.stat().st_mtime
-                ).isoformat(),
-                "file_size": file_path.stat().st_size,
-                "metadata": metadata or {}
-            }
-
-            # 레지스트리에 추가 (중복 제거)
-            file_id = str(file_path.resolve())
-            registry["data_files"][file_id] = entry
-
-            # 저장
-            cls._save_registry(registry)
-
-            return True
-
+            with cls._update_lock():
+                return cls._register_locked(filepath, project_name, metadata)
         except Exception as e:
             logger.warning("Registry registration failed: %s", e, exc_info=True)
             return False
+
+    @classmethod
+    def _register_locked(
+        cls, filepath: str, project_name: str | None, metadata: dict[str, Any] | None
+    ) -> bool:
+        # 기존 레지스트리 로드
+        registry = cls._load_registry()
+
+        # 프로젝트 이름 자동 감지
+        if project_name is None:
+            project_name = cls._detect_project_name(filepath)
+
+        # 파일 존재 여부 확인
+        file_path = Path(filepath)
+        if not file_path.exists():
+            return False
+
+        # 엔트리 생성
+        entry = {
+            "filepath": str(file_path.resolve()),
+            "project_name": project_name,
+            "registered_at": datetime.now().isoformat(),
+            "last_modified": datetime.fromtimestamp(
+                file_path.stat().st_mtime
+            ).isoformat(),
+            "file_size": file_path.stat().st_size,
+            "metadata": metadata or {}
+        }
+
+        # 레지스트리에 추가 (중복 제거)
+        file_id = str(file_path.resolve())
+        registry["data_files"][file_id] = entry
+
+        # 저장
+        return cls._save_registry(registry)
 
     @classmethod
     def _detect_project_name(cls, filepath: str) -> str:
@@ -186,6 +194,23 @@ class DataRegistry:
             logger.debug("File lock release failed (ignored): %s", _e)
 
     @classmethod
+    @contextlib.contextmanager
+    def _update_lock(cls, timeout: float = 10.0) -> Iterator[bool]:
+        """v1.4.1 — hold ``registry.lock`` across a read-modify-write so two processes do not lose
+        each other's entries. Yields whether the lock was taken (on timeout the update still runs —
+        the atomic save keeps the file valid)."""
+        cls.REGISTRY_DIR.mkdir(parents=True, exist_ok=True)
+        with open(cls.REGISTRY_DIR / "registry.lock", "a+", encoding="utf-8") as lock:
+            held = cls._acquire_lock(lock, timeout=timeout)
+            if not held:
+                logger.warning("Registry lock acquisition failed (another process is using it)")
+            try:
+                yield held
+            finally:
+                if held:
+                    cls._release_lock(lock)
+
+    @classmethod
     def _load_registry(cls) -> dict[str, Any]:
         """
         레지스트리 파일 로드 (동시성 안전)
@@ -201,20 +226,10 @@ class DataRegistry:
             }
 
         try:
-            # Open with shared lock for reading
+            # saves replace the file atomically — a reader always sees a whole file
             with open(cls.REGISTRY_FILE, encoding='utf-8') as f:
-                # Acquire shared lock (non-blocking for reads)
-                if sys.platform != 'win32':
-                    fcntl.flock(f.fileno(), fcntl.LOCK_SH)
-
-                try:
-                    data = json.load(f)
-                finally:
-                    # Release lock
-                    if sys.platform != 'win32':
-                        fcntl.flock(f.fileno(), fcntl.LOCK_UN)
-
-                return data
+                data: dict[str, Any] = json.load(f)
+            return data
 
         except Exception as e:
             logger.warning("Registry load failed, starting with empty registry: %s", e, exc_info=True)
@@ -238,19 +253,17 @@ class DataRegistry:
         try:
             cls.REGISTRY_DIR.mkdir(parents=True, exist_ok=True)
 
-            # Use exclusive lock for writing
-            with open(cls.REGISTRY_FILE, 'w', encoding='utf-8') as f:
-                # Acquire exclusive lock with timeout
-                if not cls._acquire_lock(f, timeout=5.0):
-                    logger.warning("Registry lock acquisition failed (another process is using it)")
-                    return False
-
-                try:
+            # write a temporary file next to it, then swap it in (atomic on POSIX and Windows)
+            fd, tmp = tempfile.mkstemp(prefix=".registry-", suffix=".json",
+                                       dir=str(cls.REGISTRY_DIR))
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
                     json.dump(registry, f, indent=2, ensure_ascii=False)
-                finally:
-                    # Always release lock
-                    cls._release_lock(f)
-
+                os.replace(tmp, cls.REGISTRY_FILE)
+            except BaseException:
+                with contextlib.suppress(OSError):
+                    os.unlink(tmp)
+                raise
             return True
 
         except Exception as e:
@@ -353,19 +366,20 @@ class DataRegistry:
             >>> removed = DataRegistry.cleanup_missing_files()
             >>> print(f"{removed} files removed from registry")
         """
-        registry = cls._load_registry()
+        with cls._update_lock():
+            registry = cls._load_registry()
 
-        initial_count = len(registry["data_files"])
+            initial_count = len(registry["data_files"])
 
-        # 존재하는 파일만 유지
-        valid_files = {
-            file_id: entry
-            for file_id, entry in registry["data_files"].items()
-            if Path(entry["filepath"]).exists()
-        }
+            # 존재하는 파일만 유지
+            valid_files = {
+                file_id: entry
+                for file_id, entry in registry["data_files"].items()
+                if Path(entry["filepath"]).exists()
+            }
 
-        registry["data_files"] = valid_files
-        cls._save_registry(registry)
+            registry["data_files"] = valid_files
+            cls._save_registry(registry)
 
         removed_count = initial_count - len(valid_files)
 
@@ -411,15 +425,16 @@ class DataRegistry:
             제거 성공 여부
         """
         try:
-            registry = cls._load_registry()
-            file_id = str(Path(filepath).resolve())
+            with cls._update_lock():
+                registry = cls._load_registry()
+                file_id = str(Path(filepath).resolve())
 
-            if file_id in registry["data_files"]:
-                del registry["data_files"][file_id]
-                cls._save_registry(registry)
-                return True
+                if file_id in registry["data_files"]:
+                    del registry["data_files"][file_id]
+                    cls._save_registry(registry)
+                    return True
 
-            return False
+                return False
 
         except Exception as e:
             logger.warning("File removal failed: %s", e, exc_info=True)

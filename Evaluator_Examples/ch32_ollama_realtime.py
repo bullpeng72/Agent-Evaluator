@@ -34,6 +34,12 @@ Phoenix가 인식하는 모델명:
     2) 모델 1개 이상 pull                     ollama pull llama3.2   (또는 mistral / qwen2.5)
     3) (선택) 다른 터미널에서  agent-eval monitor
 
+환경 변수(선택):
+    OLLAMA_HOST     Ollama 주소            (기본 http://localhost:11434)
+    OLLAMA_MODEL    쓸 모델 이름           (기본: 설치된 모델 중 llama3.2 → llama3.1 → … 순)
+    OLLAMA_TIMEOUT  호출 한 번 대기(초)    (기본 180)
+    추론(thinking) 모델도 답만 받도록 "think": false 로 부른다 — 켜 두면 짧은 질문에도 수 분이 걸린다.
+
 실행:
     python Evaluator_Examples/ch32_ollama_realtime.py
     python Evaluator_Examples/ch32_ollama_realtime.py --serve   # 종료 후 대시보드 자동 기동
@@ -45,6 +51,7 @@ Phoenix가 인식하는 모델명:
 from __future__ import annotations
 
 import json
+import os
 import socket
 import subprocess
 import sys
@@ -82,7 +89,10 @@ load_env()
 
 _PROJECT_ROOT = Path(__file__).parent.parent
 _OUTPUT_DIR = str(_PROJECT_ROOT / "results")
-_OLLAMA = "http://localhost:11434"
+_OLLAMA = (os.getenv("OLLAMA_HOST") or "http://localhost:11434").rstrip("/")
+if not _OLLAMA.startswith("http"):
+    _OLLAMA = "http://" + _OLLAMA
+_TIMEOUT = float(os.getenv("OLLAMA_TIMEOUT") or 180)
 _PHOENIX_URL = "http://localhost:6006"
 _SERVE = "--serve" in sys.argv
 
@@ -95,19 +105,23 @@ def _ollama_models() -> list[str]:
     try:
         with urllib.request.urlopen(f"{_OLLAMA}/api/tags", timeout=3) as r:
             data = json.loads(r.read())
-        return [m["name"] for m in data.get("models", [])]
+        # 작은 모델부터 — 선호 목록에 없으면 가장 작은 채팅 모델을 쓴다(큰 모델은 답 하나에 수 분)
+        models = sorted(data.get("models", []), key=lambda m: m.get("size") or 0)
+        return [m["name"] for m in models]
     except Exception:
         return []
 
 
 def _pick_model(models: list[str]) -> str:
-    """선호 순서대로 사용할 모델 1개 선택."""
-    prefer = ("llama3.2", "llama3.1", "llama3", "qwen2.5", "mistral", "gemma2", "phi3")
+    """선호 순서대로 사용할 모델 1개 선택 — 없으면 임베딩 모델을 뺀 가장 작은 모델."""
+    prefer = ("llama3.2", "llama3.1", "llama3", "qwen2.5", "exaone3.5", "qwen3", "gemma3", "mistral",
+              "gemma2", "phi3")
     for p in prefer:
         for m in models:
             if m.split(":")[0] == p or m.startswith(p):
                 return m
-    return models[0]
+    chat = [m for m in models if "embed" not in m.lower()]
+    return (chat or models)[0]
 
 
 _MODELS = _ollama_models()
@@ -120,10 +134,32 @@ if not _MODELS:
     print()
     sys.exit(0)
 
-MODEL = _pick_model(_MODELS)
+MODEL = os.getenv("OLLAMA_MODEL") or _pick_model(_MODELS)
 MODEL_TAG = f"ollama/{MODEL.split(':')[0]}"   # Phoenix/LiteLLM 등록명 형식
 print(f"\n  Ollama model: {MODEL}   (Phoenix llm.model_name = {MODEL_TAG})")
 print(f"  available    : {', '.join(_MODELS)}")
+
+
+def _post_chat(body: dict) -> dict:
+    """/api/chat 호출. "think" 를 모르는(옛) 서버가 400을 주면 빼고 한 번 더. 시간 초과는 안내 후 종료."""
+    for attempt in (body, {k: v for k, v in body.items() if k != "think"}):
+        req = urllib.request.Request(
+            f"{_OLLAMA}/api/chat",
+            data=json.dumps(attempt).encode(),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=_TIMEOUT) as r:
+                return json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            if e.code != 400 or "think" not in attempt:
+                raise
+        except (TimeoutError, socket.timeout):
+            print(f"\n  [x]  Ollama가 {_TIMEOUT:.0f}초 안에 답하지 않았습니다 (model={MODEL}).")
+            print("       더 작은 모델을 고르거나(OLLAMA_MODEL=llama3.2) 대기 시간을 늘리세요(OLLAMA_TIMEOUT=600).")
+            sys.exit(1)
+    raise RuntimeError("unreachable")
 
 
 def _ollama_chat(system: str, user: str, *, temperature: float = 0.7) -> tuple[str, dict, float]:
@@ -142,14 +178,7 @@ def _ollama_chat(system: str, user: str, *, temperature: float = 0.7) -> tuple[s
         ],
     }
     t0 = time.time()
-    req = urllib.request.Request(
-        f"{_OLLAMA}/api/chat",
-        data=json.dumps(body).encode(),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=180) as r:
-        d = json.loads(r.read())
+    d = _post_chat({**body, "think": False})  # 추론 모델도 답만 — 서버가 모르면 빼고 다시
     dt = round(time.time() - t0, 3)
     text = (d.get("message") or {}).get("content", "").strip()
     pt = int(d.get("prompt_eval_count", 0) or 0)

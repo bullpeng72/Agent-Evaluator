@@ -1,9 +1,9 @@
-# Agent-Evaluator 예제 의존성 — ch01 ~ ch32
+# Agent-Evaluator 예제 의존성 — ch01 ~ ch33
 # Python 3.8+
 #
 # 이 파일에는 "pip 설치가 필요한" 것만 적는다. 대부분의 예제는 아래 한 줄로 끝난다.
 #
-#   pip install agent-evaluator            # ch01~ch32 전부 실행 가능 (mock 에이전트, API 키 불필요)
+#   pip install agent-evaluator            # ch01~ch33 전부 실행 가능 (mock 에이전트, API 키 불필요)
 #
 # 프로젝트 루트에서 개발 설치:
 #   pip install -e ".[dev]"                # 기여자 도구 포함
@@ -14,7 +14,7 @@
 # 위 설치에 자동 포함된다 — 여기에 따로 적지 않는다.
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 코어만으로 동작 — ch01~ch12 · ch14 · ch16 · ch18 · ch20~ch31
+# 코어만으로 동작 — ch01~ch12 · ch14 · ch16 · ch18 · ch20~ch31 · ch33
 #   Layer 1/2 · Harness Gate A–G · 데코레이터 · 실시간 가드레일 · 알림 · RCA ·
 #   mSPRT/N-way A/B · 커스텀 Gate 등. 외부 의존성 없음.
 #   (챕터별 내용은 README.md "Example Guide" 표 참고)
@@ -69,6 +69,14 @@
 #   1) Ollama 설치·실행 후:  ollama pull llama3.2   (또는 mistral / qwen2.5 …)
 #   2) (선택) pip install "agent-evaluator[otel]"   + agent-eval monitor   # Phoenix 실시간 스팬
 #   3) (선택) pip install "agent-evaluator[serve]"                         # agent-eval dashboard
+#   (선택) OLLAMA_MODEL=모델명 · OLLAMA_TIMEOUT=초 · OLLAMA_HOST=주소 — 기본은 작은 채팅 모델 자동 선택,
+#          추론(thinking) 모델도 "think": false 로 불러 답만 받는다
+
+# ─────────────────────────────────────────────────────────────────────────────
+# ch33 — 운영 결과물 한 건 점검 (v1.3~v1.4: output_checks·근거 대조·민감 정보·한국어 리포트·독립 채점)
+# ─────────────────────────────────────────────────────────────────────────────
+# 추가 설치 없음 (agent-evaluator>=1.4.0). LLM 채점은 가짜 judge_call_fn — API 키 불필요.
+# 한국어 형태소 분석(아래 korean extra)이 있으면 용어 대조가 더 정확하다.
 
 # ─────────────────────────────────────────────────────────────────────────────
 # (선택) 한국어 형태소 분석 — use_korean_tokenizer=True 정확도용

@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.4.1 (2026-12-09) — one Korean tokenizer per process; a registry that survives concurrent writers
+
+Found by running every book example (`Evaluator_Examples/ch01`–`ch32`) side by side.
+
+- 🐛 **Korean tokenizer built over and over** — every evaluator with `use_korean_tokenizer=True` (and Gate A's context-retention check) built its own `kiwipiepy.Kiwi`: ~0.6 s and every CPU core each time, and each new instance's first analyses were slow. One example run built 46 (59 s; 4 examples at once took 10 minutes and more). One shared instance per process now (`ch01` 59 s → 5 s).
+- 🐛 **Data registry corrupted by concurrent writers** — `~/.agent_evaluator/registry.json` was opened with `'w'` (emptied) *before* the lock was taken, so a parallel reader saw an empty file and two writers interleaved ("Extra data" / "Expecting value"; entries lost). Saves now write a temporary file and swap it in (`os.replace`), and each read-modify-write holds `registry.lock`.
+- 🔧 **`ch32_ollama_realtime.py`** — calls Ollama with `"think": false` (a reasoning model took over 10 minutes for a one-line question), picks the smallest chat model when none of the preferred ones is installed, `OLLAMA_MODEL` / `OLLAMA_TIMEOUT` / `OLLAMA_HOST`, and a timeout prints what to do instead of a traceback.
+- ✨ **New example `ch33_production_output_checks.py`** — one production output checked end to end: `output_checks`, evidence grounding, sensitive data (Gate E), findings in Korean, `report_data` / `render_fragment` / Korean HTML report, independent judge, `scorecard` and `evaluate_run`. No API keys.
+- ✅ 3 new tests.
+
 ## v1.4.0 (2026-12-09) — Gate E measures every checked output; single-output report as data, fragment and Korean
 
 A production host showed Gate E as "not measured" for almost every output (the security trackers are opt-in), its reports were English only, and it had to open each report in a new tab.

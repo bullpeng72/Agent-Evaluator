@@ -3,7 +3,7 @@
 [![PyPI version](https://img.shields.io/pypi/v/agent-evaluator.svg)](https://pypi.org/project/agent-evaluator/)
 [![Python Version](https://img.shields.io/badge/python-3.8%2B-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Version](https://img.shields.io/badge/version-1.4.0-brightgreen.svg)](https://github.com/bullpeng72/Agent-Evaluator)
+[![Version](https://img.shields.io/badge/version-1.4.1-brightgreen.svg)](https://github.com/bullpeng72/Agent-Evaluator)
 
 **Harness Engineering evaluation SDK that judges AI agent deployment readiness through 7 Gates.**
 
@@ -267,12 +267,13 @@ Single-feature extras that don't fit the 5 categories above: `[export]` (dashboa
 
 ## Examples
 
-32 standalone, book-chapter-based files in [`Evaluator_Examples/`](https://github.com/bullpeng72/Agent-Evaluator/tree/HEAD/Evaluator_Examples/) (`ch01`–`ch32`),
-covering everything from a first evaluation to the full RCA/A/B-testing improvement loop:
+33 standalone, book-chapter-based files in [`Evaluator_Examples/`](https://github.com/bullpeng72/Agent-Evaluator/tree/HEAD/Evaluator_Examples/) (`ch01`–`ch33`),
+covering everything from a first evaluation to the full RCA/A/B-testing improvement loop and checking one production
+output (`ch33` — output checks, evidence grounding, sensitive data, Korean report, independent judge):
 
 ```bash
 pip install "agent-evaluator[examples]"
-cd Evaluator_Examples && python ch01_first_eval.py   # ... through ch32_ollama_realtime.py
+cd Evaluator_Examples && python ch01_first_eval.py   # ... through ch33_production_output_checks.py
 ```
 
 ---
@@ -293,7 +294,7 @@ agent_evaluator/
                       #   feedback, experiment, target, benchmark, improve, claims, autopilot, monitor,
                       #   opencode, claude)
 
-Evaluator_Examples/   # 32 example files (ch01–ch32)
+Evaluator_Examples/   # 33 example files (ch01–ch33)
 tests/                # 5,725+ test functions
 ```
 
@@ -301,6 +302,7 @@ tests/                # 5,725+ test functions
 
 ## Changelog
 
+- **v1.4.1** (2026-12-09) — Fix: one shared Korean tokenizer per process (was rebuilt per evaluator — 10x slower); the data registry no longer corrupts under concurrent writers; new example ch33 (production output checks).
 - **v1.4.0** (2026-12-09) — Gate E measures every checked output (secrets and personal IDs); the single-output report as JSON, an embeddable fragment and in Korean, with problem spans marked; an independent judge model for outputs the judge wrote itself.
 - **v1.3.4** (2026-12-08) — Fix: verified failures now count as incomplete in TCR and Gate C; no more term-check false alarms on everyday words.
 - **v1.3.3** (2026-12-08) — One rule and wording for stored checks (`check_status`, `check_findings`); output checks in the stored shape; repeated-failure count.

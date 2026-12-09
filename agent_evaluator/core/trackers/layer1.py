@@ -12,6 +12,7 @@ import ast
 import logging
 import re
 import statistics
+import threading
 from collections import defaultdict
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, TypedDict, cast
@@ -299,11 +300,25 @@ _RE_CODE_WHITESPACE = re.compile(r'\s+')
 _RE_NUMBER = re.compile(r'\d+\.?\d*')
 
 
+_KIWI_SHARED: Any = None
+_KIWI_LOCK = threading.Lock()
+
+
 def _try_load_kiwi():
-    """kiwipiepy.Kiwi 인스턴스를 반환. 미설치 시 None 반환하고 경고 로그 출력."""
+    """kiwipiepy.Kiwi 인스턴스를 반환. 미설치 시 None 반환하고 경고 로그 출력.
+
+    v1.4.1: one instance per process, shared — building a Kiwi takes ~0.6 s and every core, and
+    every new instance's first analyses are slow; a monitor used to build one per evaluator (46
+    times in one example run, 10x slower when several processes ran at once)."""
+    global _KIWI_SHARED
+    if _KIWI_SHARED is not None:
+        return _KIWI_SHARED
     try:
         from kiwipiepy import Kiwi  # type: ignore[import]
-        return Kiwi()
+        with _KIWI_LOCK:
+            if _KIWI_SHARED is None:
+                _KIWI_SHARED = Kiwi()
+        return _KIWI_SHARED
     except ImportError:
         logger.warning(
             "use_korean_tokenizer=True but kiwipiepy is not installed. "

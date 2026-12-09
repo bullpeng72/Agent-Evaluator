@@ -830,13 +830,14 @@ def eval_knowledge_retention(
             # Capitalized words (potential proper nouns) — 2+ chars
             facts.extend(re.findall(r'\b[A-Z][a-z]{1,}', text))
             # Korean nouns: kiwipiepy NNG/NNP 필터 우선, 없으면 3글자 이상 한자어 패턴 폴백
-            try:
-                from kiwipiepy import Kiwi as _Kiwi
-                _kiwi = _Kiwi()
+            from agent_evaluator.core.trackers.layer1 import _try_load_kiwi
+
+            _kiwi = _try_load_kiwi()  # v1.4.1: the shared instance (building one is slow)
+            if _kiwi is not None:
                 for token in cast(Any, _kiwi.tokenize(text)):
                     if token.tag in ("NNG", "NNP") and len(token.form) >= 2:
                         facts.append(token.form)
-            except ImportError:
+            else:
                 facts.extend(re.findall(r'[가-힣]{3,}', text))
         # Deduplicate + stopword 필터 (eval_context_retention 자동 추출과 동일 패턴)
         # 문장 시작 기능어 "The", "In", "What" 등이 facts에 포함되면 응답에서 항상 발견되어
