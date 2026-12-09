@@ -388,7 +388,16 @@ def compute(
     # v1.2.2: reported so the HTML formula shows the real bar
     _p95_threshold_used: float | None = None
     # v1.2: sla_latency_exempt — every SLA was sla_class="none"; latency is not part of D.
-    if _p95 > 0 and not sla_latency_exempt:
+    # v1.5.0: tasks graded against their own history (task_transforms.with_latency_baseline) — the
+    # latency part is how far past the usual time they ran, not the headroom under a fixed target.
+    _baseline_scores = [
+        float(_sla["baseline_score"])
+        for _sla in (((getattr(_t, "extra", None) or {}).get("sla")) for _t in (tasks or []))
+        if isinstance(_sla, dict) and _sla.get("baseline_score") is not None
+    ]
+    if _baseline_scores and not sla_latency_exempt:
+        _perf_vals.append(sum(_baseline_scores) / len(_baseline_scores))
+    elif _p95 > 0 and not sla_latency_exempt:
         # SLAConfig.p95_ms 전체 평균을 임계값으로 사용 (태스크별 설정 혼재 시 last-task-wins 방지)
         # 없으면 기본 10s 기준
         _p95_threshold_s = 10.0

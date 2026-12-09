@@ -2,7 +2,7 @@
 
 The full decorator API reference · 24 framework integrations · comparison with other evaluation tools.
 
-**v1.3.4 | Python 3.8+**
+**v1.5.0 | Python 3.8+**
 
 ---
 
@@ -632,6 +632,18 @@ uses these official extension points instead of patching the monitor:
 | Store output checks as they are | `output_signals.as_checks(task.extra["output_signals"])` — `numeric_grounding`, `quote_grounding`, `term_consistency`, `slide_count` in the stored shape (1.3.3) |
 | Repeated failures | `scorecard.consecutive_failures(records)` — newest scoring rules only (1.3.3) |
 | A report for one output | `generate_comprehensive_html_report(monitor, mode="single", targets={...})` — no deploy verdict or eval-set sections; "What to check" card (1.2.2 / 1.3.0) |
+| Secrets and personal IDs in the output | Gate E measures every checked output; the stored check `sensitive_data` (API keys, passwords, private keys, JWTs, DB URLs, resident / card numbers — not in the request or evidence, placeholders ignored); `grounding.sensitive_data(text, basis)` (1.4.0) |
+| The report in Korean, as data, or inside your page | `locale="ko"`; `reporting.output_report.report_data(monitor, locale="ko")` (JSON) and `render_fragment(data)` (HTML fragment, CSS scoped under `.aer`, no scripts) (1.4.0); with 1.5.0 the whole comprehensive report's headings, tables and advice are Korean too |
+| A judge that did not write the output | `PerformanceMonitor(judge_independent_model="…")` — used when the output's own model is the judge model (1.4.0) |
+| Judge against the real request | `task_transforms.with_subject(task, request=…, criteria=…, evidence=…, kind=…)`; `request=None` → Gate A *not measured* (`no_request`) instead of guessing (1.5.0) |
+| Latency against the work's own history | `task_transforms.with_latency_baseline(task, history_seconds)` — median of earlier runs of the same work; under `min_samples` → Gate D *not measured* (`no_baseline`) (1.5.0) |
+| Why a verdict was given | `findings.evaluation_record(harness_groups, tasks)` — what it was scored against, criteria result, not-measured reasons, judge and output models; store it with the result (1.5.0) |
+| Acceptance criteria | `criteria.extract_criteria(requirements_text)` (SPEC-001 lines, tables, lists under a requirements heading), `check_criteria(output, criteria, kind=)` — advisory stored check `acceptance_criteria`; ranges like `SPEC-001~026` count (1.5.0) |
+| Did a code change work? | `code_outcome.parse_test_output(text)` (pytest, unittest, Jest, Vitest, node, Cargo, Go, Maven), `code_outcome(test_runs, edits_after_last_test=, changed_files=)`, `session_outcome(tool_calls)`; LiveGuardrail snapshots carry `code_outcome`, and the Claude Code / OpenCode session summaries print a `code:` line (1.5.0) |
+| Calibrate bars against people | `gate_calibration.GateLabel(…, group=, source=)`, `calibrate_by_group(labels)`, `recommend_thresholds(report, current)` — advice only, never applied (1.5.0) |
+| Spend LLM judging where it matters | `PerformanceMonitor(judge_select="risk")` — outputs the rule checks flagged, or marked with `task_transforms.with_judge_priority`, are always judged; the rest at `judge_sample_rate` (1.5.0) |
+| The host's own guardrails in Gate E | `task_transforms.with_host_security(task, blocked=…, tool_calls=…, external_reads=…)` — each blocked attempt halves the task's Gate E component (1.5.0) |
+| No files in the home folder | `AGENT_EVALUATOR_REGISTRY=off` — production hosts skip the data registry (1.5.0) |
 
 ```python
 from agent_evaluator import PerformanceMonitor, agent_eval
@@ -651,6 +663,23 @@ answer("3분기 출장비 총액과 건수를 알려줘")
 hg = monitor.generate_report().extra_metrics["harness_groups"]
 for f in output_findings(hg, monitor.tasks, {"gate_default": 0.7, "gates": {}}):
     print(f["severity"], f["code"], f["title"], f["measured"], f["target"])
+```
+
+With 1.5.0 a host says what the output was for, so Gate A is judged against the real request and the
+verdict can be explained later:
+
+```python
+from agent_evaluator.findings import evaluation_record
+from agent_evaluator.task_transforms import with_latency_baseline, with_subject
+
+def subject(task, options):
+    task = with_subject(task, request="3분기 매출 보고", criteria=["SPEC-001 분기별 매출 표"],
+                        evidence=options.get("context"), kind="document")
+    return with_latency_baseline(task, history_seconds=[41.0, 38.5, 44.2])  # this work's earlier runs
+
+monitor = PerformanceMonitor(output_checks=True, pre_record=[subject], judge_select="risk")
+...
+record = evaluation_record(monitor.generate_report().extra_metrics["harness_groups"], monitor.tasks)
 ```
 
 ---

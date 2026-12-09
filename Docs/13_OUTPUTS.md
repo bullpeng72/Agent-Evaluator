@@ -2,7 +2,7 @@
 
 A systematic map of the result JSON · HTML report · CLI · dashboard · AI-runtime outputs.
 
-**v1.3.4 | Python 3.8+**
+**v1.5.0 | Python 3.8+**
 
 ---
 

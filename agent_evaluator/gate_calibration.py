@@ -53,6 +53,10 @@ class GateLabel:
     run_id: str
     harness_groups: Union[dict[str, Any], str, Path]
     human: dict[str, Any]
+    # v1.5.0 — the run's slice (a pipeline, a profile …) and where the verdict came from
+    # ("approval", "edit", "feedback", "code_outcome" …). Both optional.
+    group: str | None = None
+    source: str | None = None
 
 
 def load_harness_groups(source: Union[dict[str, Any], str, Path]) -> dict[str, Any]:
@@ -188,3 +192,64 @@ def calibrate_gates(labels: list[GateLabel], warn_as: str = "fail") -> dict[str,
         }
     return {"runs": len(labels), "warn_as": warn_as, "gates": out,
             "disagreements": disagreements}
+
+
+# ---- v1.5.0: per-slice calibration and threshold advice ----------------------------------------
+MIN_SAMPLES = 10
+MIN_GAIN = 0.05
+
+
+def calibrate_by_group(labels: list[GateLabel], warn_as: str = "fail") -> dict[str, Any]:
+    """:func:`calibrate_gates` for all labels and for each ``label.group`` — Gates mean different
+    things in a code pipeline and a report pipeline, so one bar rarely fits both.
+
+    Returns ``{"overall": {...}, "groups": {group: {...}}, "sources": {source: n}}``."""
+    groups: dict[str, list[GateLabel]] = {}
+    sources: dict[str, int] = {}
+    for label in labels:
+        if label.group:
+            groups.setdefault(label.group, []).append(label)
+        key = label.source or "unknown"
+        sources[key] = sources.get(key, 0) + 1
+    return {
+        "overall": calibrate_gates(labels, warn_as),
+        "groups": {g: calibrate_gates(ls, warn_as) for g, ls in sorted(groups.items())},
+        "sources": sources,
+    }
+
+
+def recommend_thresholds(
+    report: dict[str, Any],
+    current: dict[str, float] | None = None,
+    *,
+    min_samples: int = MIN_SAMPLES,
+    min_gain: float = MIN_GAIN,
+    group: str | None = None,
+) -> list[dict[str, Any]]:
+    """Advice per Gate from a :func:`calibrate_gates` report — change a bar only when worth it.
+
+    Each item: ``{"gate", "group", "n", "current", "suggested", "agreement_now",
+    "agreement_at_suggested", "action", "reason"}`` with ``action`` one of ``"change"`` (enough
+    samples and agreement rises by at least ``min_gain``), ``"keep"`` or ``"too_few"``. Nothing is
+    applied — a person decides."""
+    out = []
+    for gid, g in sorted((report.get("gates") or {}).items()):
+        if gid == "overall" or not isinstance(g, dict):
+            continue
+        n = int(g.get("n") or 0)
+        now, cut = g.get("agreement"), g.get("suggested_threshold")
+        at = g.get("agreement_at_threshold")
+        cur = (current or {}).get(gid)
+        item = {"gate": gid, "group": group, "n": n, "current": cur, "suggested": cut,
+                "agreement_now": now, "agreement_at_suggested": at}
+        if n < min_samples:
+            item.update(action="too_few", reason=f"only {n} judged outputs (need {min_samples})")
+        elif cut is None or at is None or now is None or at - now < min_gain or (
+                cur is not None and abs(float(cut) - float(cur)) < 1e-9):
+            item.update(action="keep", reason="the current bar agrees with people about as well")
+        else:
+            item.update(action="change",
+                        reason=f"agreement {now:.0%} → {at:.0%} at {cut} on {n} judged outputs")
+        out.append(item)
+    return out
+

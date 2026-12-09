@@ -2,7 +2,7 @@
 
 Golden-dataset construction · Korean RAG evaluation · PDF pipeline.
 
-**v1.3.4 | Python 3.8+**
+**v1.5.0 | Python 3.8+**
 
 ---
 

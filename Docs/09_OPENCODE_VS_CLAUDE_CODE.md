@@ -38,6 +38,7 @@ Every other difference stems from "which process model the same engine was wired
 | Lifecycle subcommands | `install` · `upgrade` · `doctor` · `test-config` · `uninstall` · `violations` · `blocked-detail` | `install` · `upgrade` · `doctor` · `test-config` · `uninstall` · `violations` · `blocked-detail` |
 | Config red-green test (1.0.5) | `agent-eval opencode test-config <cases.yaml>` — assert `agent-evaluator.config.json` against `cases: [{tool, args?, expect: allow\|deny, gate?}]` via `check_before_tool_call`; exit 1 on a mismatch | `agent-eval claude test-config <cases.yaml>` — same, against the resolved `guardrail_config` |
 | Blocked-command lookup (1.0.4) | `agent-eval opencode violations` / `blocked-detail` + the `search_violations` / `show_violation` MCP tools — **queryable mid-session** (resident report process upserts on every `session.idle`) | same commands / tools — **queryable only from a *later* session** (`SessionEnd` folds `blocked.json` into the batch DB) |
+| Did the code change work? (1.5.0) | the `session.idle` summary written into the session carries a `code:` line (files changed, last test result, edits after the last test) — written when the code outcome changes (a failure, untested edits, or a recovery), not only when violations grow | the `SessionEnd` summary carries the same `code:` line |
 
 ## Mapping of the 3 hooks
 

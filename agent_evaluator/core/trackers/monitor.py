@@ -344,6 +344,8 @@ class PerformanceMonitor:
         judge_escalation_threshold: float = 2.5,
         # v1.4.0: score with this model when the output's own model is the judge model
         judge_independent_model: str | None = None,
+        # v1.5.0: "risk" — judge risky outputs always and the rest at judge_sample_rate
+        judge_select: str | None = None,
         # LLM Judge 샘플링 재현성 시드
         judge_seed: int | None = None,
         # 한국어 형태소 분석 기반 토큰화 (kiwipiepy 필요)
@@ -471,6 +473,8 @@ class PerformanceMonitor:
                 으로 설정한 API 키·모델명(OPENAI_MODEL / ANTHROPIC_MODEL)에서 자동 결정.
                 OPENAI_API_KEY가 있으면 openai_model, ANTHROPIC_API_KEY가 있으면
                 anthropic_model 사용. Supports any Claude or OpenAI chat model.
+            judge_select: v1.5.0 — ``"risk"``: judge every output the rule checks flagged (or the
+                host marked with ``with_judge_priority``) and the rest at ``judge_sample_rate``.
             judge_independent_model: v1.4.0 — when a task's output was written by the judge
                 model itself (``extra["output_model"]`` or ``model_name``), this model scores it
                 instead; ``judge_call_fn`` receives this model name. None keeps the judge model.
@@ -815,6 +819,9 @@ class PerformanceMonitor:
 
         # LLM Judge (Phase 1-A, opt-in)
         self.enable_llm_judge = enable_llm_judge
+        if judge_select not in (None, "risk"):
+            raise ValueError('judge_select must be None or "risk"')
+        self._judge_select = judge_select
         self.llm_judge = None
         if enable_llm_judge:
             try:
@@ -1941,6 +1948,11 @@ class PerformanceMonitor:
             ground_truth = _opts.get("ground_truth")
             context = _opts.get("context")
             expected_elements = _opts.get("expected_elements")
+        # v1.5.0: an answer key exists — Gate A is measurable without a request
+        if expected_elements:
+            task_result = dataclasses.replace(
+                task_result, extra={**(task_result.extra or {}), "expected_elements_given": True}
+            ) if dataclasses.is_dataclass(task_result) else task_result
         # Deprecation warnings for parameters that duplicate TaskResult fields
         # These params will be removed in v0.8.0 — migrate to TaskResult fields.
         if request is not None:
@@ -1990,6 +2002,8 @@ class PerformanceMonitor:
         # the result can be embedded in task_result via dataclasses.replace()
         # before the task is stored in tcr_tracker.tasks.
         if self.enable_llm_judge and self.llm_judge and _eff_request and _eff_response:
+            from agent_evaluator.task_transforms import judge_is_worth_it as _judge_is_worth_it
+
             try:
                 judge_result = self.llm_judge.judge(
                     task_id=task_result.task_id,
@@ -1998,6 +2012,7 @@ class PerformanceMonitor:
                     context=context or task_result.context,
                     output_model=(getattr(task_result, "extra", None) or {}).get("output_model")
                     or self.model_name,
+                    force=self._judge_select == "risk" and _judge_is_worth_it(task_result),
                 )
                 # Attach all judge results (scored, skipped, error) so callers can inspect the outcome.
                 # Gate C scoring in _compute_harness_groups already filters out skipped entries.
@@ -4071,6 +4086,28 @@ class PerformanceMonitor:
                     _na_gates[_gid] = f"profile {_profile_used.name} (auto): {_why}"
                     _na_codes[_gid] = f"profile:{_profile_used.name}"
         self._profile_detected = _profile_used.name if _profile_used is not None else None
+        # v1.5.0: the host said it does not know the request (with_subject(request=None)) and
+        # gave no answer key — relevance to the request cannot be measured, so A is not guessed.
+        if "A" not in _na_gates and tasks:
+            from agent_evaluator.task_transforms import subject_request as _subject_request
+
+            def _no_request(_t: Any) -> bool:
+                _declared, _req = _subject_request(_t)
+                _ex = getattr(_t, "extra", None) or {}
+                return _declared and not _req and not getattr(_t, "ground_truth", None) \
+                    and not _ex.get("expected_elements_given")
+
+            if all(_no_request(_t) for _t in tasks):
+                _na_gates["A"] = "no request given — relevance to the request is not measured"
+                _na_codes["A"] = "no_request"
+        # v1.5.0: relative latency (with_latency_baseline) without enough history for any task
+        if "D" not in _na_gates and tasks and all(
+            ((getattr(_t, "extra", None) or {}).get("latency_baseline") or {}).get("enough")
+            is False
+            for _t in tasks
+        ):
+            _na_gates["D"] = "too few earlier runs of this work to compare its latency with"
+            _na_codes["D"] = "no_baseline"
         if _na_gates:
             from agent_evaluator.gates.base import not_applicable_group as _na_group
 

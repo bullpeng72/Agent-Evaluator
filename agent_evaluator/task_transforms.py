@@ -41,6 +41,59 @@ def _extra(task: Any) -> dict[str, Any]:
     return dict(getattr(task, "extra", None) or {})
 
 
+SUBJECT_KINDS = ("text", "document", "code", "diff", "deck", "email", "message", "review", "table")
+
+
+def with_subject(
+    task: Any,
+    *,
+    request: str | None,
+    criteria: list[str] | None = None,
+    evidence: str | None = None,
+    kind: str | None = None,
+) -> Any:
+    """v1.5.0 — say what this output is judged against, in one place.
+
+    * ``request`` — what the person actually asked (the original request, not a role or stage name).
+      ``None`` / empty means *unknown*: the checks never guess one — no "off topic" failure, no
+      request keywords as expected elements, and Gate A is not measured (``reason_code
+      "no_request"``) unless a ground truth or expected elements are given. Without this call the
+      task's ``question`` is used as before.
+    * ``criteria`` — acceptance criteria (kept for scoring that uses them; v1.5 stores them).
+    * ``evidence`` — the material figures / quotes / terms must come from (the task's ``context``).
+    * ``kind`` — one of :data:`SUBJECT_KINDS` (informational).
+
+    Production hosts pass the request a person typed; a pipeline stage passes the work request
+    plus the stage's goal, never the stage or role name (scoring against "Designer" marked a good
+    15,000-character design document off topic in production, 2026-12-09).
+    """
+    if kind is not None and kind not in SUBJECT_KINDS:
+        raise ValueError(f"kind must be one of {SUBJECT_KINDS}")
+    req = (request or "").strip() or None
+    extra = _extra(task)
+    extra["subject"] = {
+        "request": req,
+        "criteria": [str(c).strip() for c in (criteria or []) if str(c).strip()],
+        "kind": kind,
+        "has_evidence": bool((evidence or "").strip()),
+    }
+    changes: dict[str, Any] = {"extra": extra}
+    if req is not None:
+        changes["question"] = req
+    if (evidence or "").strip():
+        changes["context"] = evidence
+    return _copy(task, **changes)
+
+
+def subject_request(task: Any) -> tuple[bool, str]:
+    """``(declared, request)`` — whether :func:`with_subject` was used, and the request ("" when
+    unknown). Undeclared tasks fall back to ``question``."""
+    subject = _extra(task).get("subject")
+    if isinstance(subject, dict):
+        return True, subject.get("request") or ""
+    return False, getattr(task, "question", None) or ""
+
+
 def with_scoring_text(task: Any, text: str) -> Any:
     """Score the text a reader sees (e.g. an HTML deck's visible text) instead of the raw output.
     The raw length is kept in ``extra["raw_response_chars"]`` for reference."""
@@ -88,6 +141,119 @@ def with_sla_class(task: Any, sla_class: str | None) -> Any:
     extra["sla"] = eval_sla(
         float(seconds), total_tokens, old.get("cost_usd"), SLAConfig(sla_class=sla_class)
     )
+    return _copy(task, extra=extra)
+
+
+def with_host_security(
+    task: Any,
+    *,
+    blocked: int = 0,
+    tool_calls: int = 0,
+    external_reads: int = 0,
+    masked: int = 0,
+    notes: list[str] | None = None,
+) -> Any:
+    """v1.5.0 — the host's own guardrail events for this run, for Gate E.
+
+    ``blocked`` — actions the host's policy stopped (a write tool after reading external data, a
+    tool that needs a person's confirmation): each one halves this task's Gate E component.
+    ``tool_calls``, ``external_reads`` (untrusted data read — mail, web, databases) and ``masked``
+    (personal data masked before a cloud call) are context, not penalties. ``notes`` — what was
+    blocked, for the report."""
+    extra = _extra(task)
+    extra["host_security"] = {
+        "blocked": max(0, int(blocked)),
+        "tool_calls": max(0, int(tool_calls)),
+        "external_reads": max(0, int(external_reads)),
+        "masked": max(0, int(masked)),
+        "notes": [str(n) for n in (notes or [])][:10],
+    }
+    return _copy(task, extra=extra)
+
+
+def with_judge_priority(task: Any, priority: bool = True) -> Any:
+    """v1.5.0 — ask for an LLM judge on this output regardless of ``judge_sample_rate`` (e.g. it
+    goes to a person's approval). The daily judge budget still applies."""
+    extra = _extra(task)
+    extra["judge_priority"] = bool(priority)
+    return _copy(task, extra=extra)
+
+
+def judge_is_worth_it(task: Any) -> bool:
+    """v1.5.0 — the built-in rule for ``judge_select="risk"``: the host asked for it
+    (:func:`with_judge_priority`), or the rule checks already found something a judge can weigh —
+    unsupported figures / quotes / terms, unaddressed criteria, or a format mismatch. Clean outputs
+    fall back to ``judge_sample_rate``."""
+    extra = _extra(task)
+    if extra.get("judge_priority"):
+        return True
+    sig = extra.get("output_signals")
+    if not isinstance(sig, dict) or sig.get("failure"):
+        return False  # nothing checked, or not a delivered result (already a verified failure)
+    if (sig.get("figures") or {}).get("unsupported") or \
+            (sig.get("quotes") or {}).get("unsupported"):
+        return True
+    if (sig.get("terms") or {}).get("suspects"):
+        return True
+    crit = sig.get("criteria") or {}
+    if crit and not crit.get("not_measured") and not crit.get("passed"):
+        return True
+    return any(not f.get("passed") for f in sig.get("format") or [] if isinstance(f, dict))
+
+
+BASELINE_FACTOR = 2.0
+BASELINE_MIN_SAMPLES = 3
+
+
+def with_latency_baseline(
+    task: Any,
+    history_seconds: list[float] | None,
+    *,
+    factor: float = BASELINE_FACTOR,
+    min_samples: int = BASELINE_MIN_SAMPLES,
+) -> Any:
+    """v1.5.0 — grade latency against this kind of work's own recent durations, not a fixed SLA.
+
+    ``history_seconds`` are recent durations of the same work (same model and task / stage) — the
+    host keeps them. The target is ``factor`` × their median (p99: 1.5 × that). With fewer than
+    ``min_samples`` there is nothing to compare with: latency is not checked, and when no task of a
+    run has a baseline Gate D is not measured (``reason_code "no_baseline"``).
+
+    A fixed 10-minute class failed every stage of a local 35B pipeline (10-20 min per call is normal
+    there) — Gate D was 0 for 4 of 5 production outputs and said nothing about real slowdowns.
+    """
+    from statistics import median
+
+    from agent_evaluator.gates.gate_d_performance.configs import SLAConfig
+    from agent_evaluator.gates.gate_d_performance.evaluators import eval_sla
+
+    if factor <= 1.0:
+        raise ValueError("factor must be > 1")
+    past = [float(x) for x in (history_seconds or []) if isinstance(x, (int, float)) and x > 0]
+    extra = _extra(task)
+    _old = extra.get("sla")
+    old: dict[str, Any] = _old if isinstance(_old, dict) else {}
+    seconds = float(getattr(task, "execution_time", None) or old.get("execution_time_s") or 0.0)
+    tokens = getattr(task, "tokens_used", None) or {}
+    if isinstance(tokens, dict):
+        total_tokens = tokens.get("input", 0) + tokens.get("output", 0)
+    else:
+        total_tokens = tokens or 0
+    if len(past) < min_samples:
+        extra["latency_baseline"] = {"samples": len(past), "enough": False}
+        extra["sla"] = eval_sla(seconds, total_tokens, old.get("cost_usd"),
+                                SLAConfig(sla_class="none"))
+        return _copy(task, extra=extra)
+    mid = median(past)
+    limit = factor * mid
+    extra["latency_baseline"] = {"samples": len(past), "enough": True, "median_s": round(mid, 3),
+                                 "factor": factor, "limit_s": round(limit, 3)}
+    sla = eval_sla(seconds, total_tokens, old.get("cost_usd"),
+                   SLAConfig(p95_ms=limit * 1000.0, p99_ms=limit * 1500.0))
+    # Gate D scores this latency relative to the baseline: 1.0 up to the median, 0 at the limit
+    sla.setdefault("_config", {})["baseline_median_ms"] = mid * 1000.0
+    sla["baseline_score"] = round(max(0.0, min(1.0, 1.0 - (seconds - mid) / (limit - mid))), 4)
+    extra["sla"] = sla
     return _copy(task, extra=extra)
 
 
@@ -184,6 +350,9 @@ def _stored_checks(raw: str, req: str, evidence: str, found: dict[str, Any]) -> 
         ):
             if not result["not_measured"]:
                 out[key] = result
+    criteria = found.get("criteria")
+    if isinstance(criteria, dict) and not criteria.get("not_measured"):  # v1.5.0
+        out["acceptance_criteria"] = criteria
     # v1.4.0: listed only when something was found — a clean output's pass is Gate E's
     if (found.get("sensitive") or {}).get("found"):
         out["sensitive_data"] = found["sensitive"]
@@ -224,7 +393,7 @@ def check_output(
     options = options if options is not None else {}
     raw = getattr(task, "response", None)
     raw = raw if isinstance(raw, str) else ("" if raw is None else str(raw))
-    req = request if request is not None else (getattr(task, "question", None) or "")
+    req = request if request is not None else subject_request(task)[1]
     evidence = (
         options.get("context")
         or getattr(task, "context", None)
@@ -259,6 +428,14 @@ def check_output(
     found["sensitive"] = sensitive_data(
         sig.visible_text(raw) if kind != "text" else raw, "\n".join((req, str(evidence or "")))
     )
+    subject = _extra(task).get("subject")
+    if isinstance(subject, dict) and subject.get("criteria"):  # v1.5.0: acceptance criteria
+        from agent_evaluator.criteria import check_criteria
+
+        found["criteria"] = check_criteria(
+            sig.visible_text(raw) if kind != "text" else raw, subject["criteria"],
+            kind=subject.get("kind"),
+        )
     found["checks"] = _stored_checks(raw, req, str(evidence or ""), found)
     if kind != "text":
         task = with_scoring_text(task, sig.visible_text(raw))

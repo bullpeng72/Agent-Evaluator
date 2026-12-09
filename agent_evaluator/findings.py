@@ -125,6 +125,30 @@ _TEXT: dict[str, dict[str, tuple[str, str]]] = {
             '근거 자료의 낱말과 한 음절 다른 낱말("1분기"→"1분")을 찾습니다.',
         ),
     },
+    "code_outcome": {
+        "en": (
+            "The code change is not verified by passing tests",
+            "Whether the last test run after the edits passed — failed tests, edits after the last "
+            "run, or changed files with no test run.",
+        ),
+        "ko": (
+            "코드 변경이 테스트로 확인되지 않았습니다",
+            "수정 뒤 마지막 테스트가 통과했는지 봅니다 — 실패한 테스트, 마지막 테스트 뒤의 수정, "
+            "테스트 없이 바뀐 파일.",
+        ),
+    },
+    "acceptance_criteria": {
+        "en": (
+            "Some acceptance criteria are not addressed",
+            "Each criterion (requirement) is checked for its id or most of its content words "
+            "in the output — not addressed, not necessarily wrong.",
+        ),
+        "ko": (
+            "다루지 않은 받아들일 조건(요구사항)",
+            "조건마다 결과물이 그 번호를 언급하거나 핵심 낱말을 담았는지 봅니다 — "
+            "빠졌을 수 있다는 뜻이지 틀렸다는 뜻은 아닙니다.",
+        ),
+    },
     "sensitive_data": {
         "en": (
             "The output contains a secret or a personal identifier",
@@ -171,6 +195,8 @@ _REASONS = {  # reason_code → Korean (English keeps the SDK's own reason text)
     "profile:code": "코드 결과물이라 문장 속 근거로 설명가능성을 재지 않음",
     "profile:structured": "표·JSON·HTML 결과물이라 문장 속 근거로 설명가능성을 재지 않음",
     "profile:message": "짧은 메시지라 근거 설명을 기대하지 않음",
+    "no_request": "요청 원문이 없어 요청에 맞게 답했는지는 재지 않음",
+    "no_baseline": "같은 작업의 이전 기록이 부족해 응답 시간을 견줄 기준이 없음",
 }
 
 # kept for 1.3.0 callers
@@ -301,6 +327,21 @@ def _signal_findings(tasks: list[Any], locale: str) -> list[dict[str, Any]]:
                     detail={"quotes": quotes["unsupported"]},
                 )
             )
+        crit = signals.get("criteria") or {}
+        if crit and not crit.get("not_measured") and not crit.get("passed"):  # v1.5.0
+            missing = [i.get("id") or i.get("text", "")[:40] for i in crit.get("items") or []
+                       if i.get("state") == "not_met"]
+            out.append(
+                _finding(
+                    "acceptance_criteria",
+                    "warn",
+                    locale,
+                    measured=crit.get("score"),
+                    target=None,
+                    detail={"missing": missing[:10], "met": crit.get("met"),
+                            "not_met": crit.get("not_met"), "unknown": crit.get("unknown")},
+                )
+            )
         sensitive = signals.get("sensitive") or {}
         if sensitive.get("found"):  # v1.4.0
             out.append(
@@ -402,6 +443,8 @@ _CHECK_TEXT_CODE = {
     "term_consistency": "terms_suspect",
     "slide_count": "format_slide_count",
     "sensitive_data": "sensitive_data",
+    "acceptance_criteria": "acceptance_criteria",
+    "code_outcome": "code_outcome",
 }
 
 
@@ -433,6 +476,9 @@ def _examples(check: dict[str, Any]) -> list[str]:
         *(f.get("test") for f in check.get("failures") or [] if isinstance(f, dict)),
         *(check.get("unassigned") or []),
         *(f.get("text") for f in check.get("found") or [] if isinstance(f, dict)),
+        *((i.get("id") or i.get("text", "")[:40]) for i in check.get("items") or []
+          if isinstance(i, dict) and i.get("state") == "not_met"),
+        *(check.get("reasons") or []),
     ]
     return [str(x) for x in raw if x][:3]
 
@@ -479,7 +525,8 @@ def check_findings(
                 "gate": code if code in GATE_TITLES else None,
                 "title": sdk["title"].get(code) or (titles or {}).get(code) or code,
                 "help": sdk["help"].get(code) or (helps or {}).get(code) or "",
-                "examples": _examples(check),
+                "examples": (check.get("reasons_ko") if locale == "ko" and check.get("reasons_ko")
+                             else _examples(check)),
                 "note": check.get("note") if check.get("conditional") else None,
                 "expected": check.get("expected"),
                 "actual": check.get("actual"),
@@ -507,3 +554,61 @@ __all__ = [
     "output_findings",
     "reason_text",
 ]
+
+
+# ---- evaluation record (v1.5.0) --------------------------------------------------------------
+REQUEST_EXCERPT_CHARS = 300
+
+
+def evaluation_record(
+    harness_groups: dict[str, Any] | None, tasks: list[Any] | None = None
+) -> dict[str, Any]:
+    """What a host should store next to the scores so a verdict can be explained later (v1.5.0).
+
+    ``{"sdk_version", "scoring_version", "profile", "request_known", "request", "criteria",
+    "kind", "failure", "not_measured": [{"gate", "reason_code"}], "judge_model",
+    "judge_independent_of", "output_model", "latency_baseline", "criteria_result"}`` — JSON-safe,
+    values from the
+    newest task. A production host could not tell why a good design document scored C 0 because
+    none of this was kept.
+    """
+    from agent_evaluator import __version__
+    from agent_evaluator.task_transforms import subject_request
+
+    def _dict(value: Any) -> dict[str, Any]:
+        return value if isinstance(value, dict) else {}
+
+    hg = harness_groups or {}
+    overall = _dict(hg.get("overall"))
+    last = (tasks or [None])[-1]
+    extra = _dict(getattr(last, "extra", None)) if last is not None else {}
+    signals = _dict(extra.get("output_signals"))
+    subject = _dict(extra.get("subject"))
+    declared, request = subject_request(last) if last is not None else (False, "")
+    judge = _dict(getattr(last, "llm_judge", None) if last is not None else None)
+    judged = bool(judge.get("model")) and not judge.get("skipped")
+    profile = overall.get("profile")
+    return {
+        "sdk_version": __version__,
+        "scoring_version": overall.get("scoring_version"),
+        "profile": profile.get("name") if isinstance(profile, dict) else profile,
+        "request_known": bool(request) if declared else None,
+        "request": (request or "")[:REQUEST_EXCERPT_CHARS] or None,
+        "criteria": list(subject.get("criteria") or []),
+        "kind": subject.get("kind"),
+        "failure": signals.get("failure"),
+        "not_measured": [
+            {"gate": n["gate"], "reason_code": n["reason_code"]} for n in not_measured(hg)
+        ],
+        "judge_model": judge.get("model") if judged else None,
+        "judge_independent_of": judge.get("independent_of") if judged else None,
+        "output_model": extra.get("output_model"),
+        "latency_baseline": extra.get("latency_baseline"),
+        "criteria_result": _criteria_summary(_dict(signals.get("criteria"))),
+    }
+
+
+def _criteria_summary(crit: dict[str, Any]) -> dict[str, Any] | None:
+    if not crit or crit.get("not_measured"):
+        return None
+    return {k: crit.get(k) for k in ("score", "met", "not_met", "unknown")}

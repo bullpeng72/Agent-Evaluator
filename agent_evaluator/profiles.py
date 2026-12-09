@@ -147,8 +147,14 @@ def resolve_profile(profile: str | EvalProfile | None) -> EvalProfile | None:
 _RE_FENCE = re.compile(r"```.*?(?:```|\Z)", re.DOTALL)
 _RE_HEADING = re.compile(r"^\s{0,3}#{1,6}\s+\S", re.MULTILINE)
 _RE_TABLE_LINE = re.compile(r"^\s*\|.*\|\s*$", re.MULTILINE)
-_DETECT_ORDER = ("deck", "multi_agent", "tool_use", "rag", "code", "structured", "document",
-                 "message", "qa")
+# v1.5.0: with_subject(kind=...) → built-in profile
+_PROFILE_BY_KIND = {
+    "code": "code", "diff": "code", "deck": "deck", "table": "structured", "message": "message",
+    "document": "document", "email": "document", "text": "document", "review": "review",
+}
+
+_DETECT_ORDER = ("deck", "multi_agent", "tool_use", "rag", "code", "structured", "review",
+                 "document", "message", "qa")
 
 
 def _looks_json(text: str) -> bool:
@@ -178,6 +184,13 @@ def detect_task_kind(task: Any) -> str:
                     agents.add(str(i[k]))
     if len(agents) >= 2:
         return "multi_agent"
+    # v1.5.0: the host said what the output is (task_transforms.with_subject(kind=...)) — that beats
+    # the guesses below (evidence alone made every grounded output "rag")
+    subject = extra.get("subject") if isinstance(extra, dict) else None
+    declared = (_PROFILE_BY_KIND.get(str(subject.get("kind") or ""))
+                if isinstance(subject, dict) else None)
+    if declared:
+        return declared
     if getattr(task, "tool_calls", None):
         return "tool_use"
     if str(getattr(task, "context", None) or extra.get("context") or "").strip():

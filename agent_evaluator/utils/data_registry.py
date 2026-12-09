@@ -7,6 +7,8 @@ Data Registry Module
 자동으로 등록하고, Dashboard에서 검색할 수 있도록 지원합니다.
 
 레지스트리 위치: ~/.agent_evaluator/registry.json
+(v1.5.0: ``AGENT_EVALUATOR_REGISTRY=off``면 등록하지 않는다 — 홈 폴더에 쓰면 안 되는
+서버·CI·샌드박스용)
 
 동시성 안전:
 - 읽기·고치기·쓰기 전체를 잠금 파일(registry.lock, fcntl/msvcrt)로 감싸 갱신이 사라지지 않음
@@ -72,6 +74,10 @@ class DataRegistry:
             ... )
             True
         """
+        # v1.5.0: servers / CI / sandboxes that must not write to the home folder
+        _switch = os.environ.get("AGENT_EVALUATOR_REGISTRY", "").strip().lower()
+        if _switch in ("0", "off", "false", "no"):
+            return False
         try:
             cls.REGISTRY_DIR.mkdir(parents=True, exist_ok=True)
             with cls._update_lock():

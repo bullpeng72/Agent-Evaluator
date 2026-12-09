@@ -1,14 +1,14 @@
 # API Reference
 
-Full API documentation for Agent Evaluator v1.4.1.
+Full API documentation for Agent Evaluator v1.5.0.
 
 ---
 
 ## Version info
 
-- **Version:** v1.4.1
+- **Version:** v1.5.0
 - **Python:** 3.8+
-- **Last updated:** 2026-09-17
+- **Last updated:** 2026-12-09
 
 ---
 
@@ -30,6 +30,7 @@ Full API documentation for Agent Evaluator v1.4.1.
 14. [RCA diagnosis + recommendation history (agent_evaluator.rca / ontology)](#14-rca-diagnosis--recommendation-history-agent_evaluatorrca--ontology)
 15. [CLI reference](#15-cli-reference)
 16. [Reporting & insights (agent_evaluator.reporting)](#16-reporting--insights-agent_evaluatorreporting)
+17. [Production output evaluation (v1.3–v1.5)](#17-production-output-evaluation-v13v15)
 
 ---
 
@@ -1752,6 +1753,68 @@ Related helper modules (also submodule-only): `agent_evaluator.utils.targets` (`
 
 ---
 
+## 17. Production output evaluation (v1.3–v1.5)
+
+For hosts that score each AI output as it is produced. All submodule imports; nothing here changes
+default behavior. When to use which: [`03_INTEGRATION_GUIDE.md` §15](03_INTEGRATION_GUIDE.md#15-evaluating-production-outputs-host-integration-v122).
+
+```python
+PerformanceMonitor(
+    output_checks=True,             # 1.3.0 — delivered? figures / quotes / terms / sensitive data
+    judge_independent_model=None,   # 1.4.0 — judge with this model when the output's model is the judge
+    judge_select=None,              # 1.5.0 — "risk": always judge flagged / priority outputs
+    pre_record=[fn],                # 1.2.2 — fn(task, options) -> task
+)
+
+# agent_evaluator.task_transforms — each returns a new TaskResult
+with_subject(task, *, request, criteria=None, evidence=None, kind=None)          # 1.5.0
+with_latency_baseline(task, history_seconds, *, factor=2.0, min_samples=3)      # 1.5.0
+with_judge_priority(task, priority=True); judge_is_worth_it(task) -> bool       # 1.5.0
+with_host_security(task, *, blocked=0, tool_calls=0, external_reads=0,
+                   masked=0, notes=None)                                         # 1.5.0
+with_output_model(task, model); with_run_info(task, …); with_pricing(task, …)    # 1.2.2–1.3.2
+
+# agent_evaluator.findings
+evaluation_record(harness_groups, tasks=None) -> dict                           # 1.5.0
+check_findings(checks, titles=…, locale="ko"); check_status(check)             # 1.3.3
+output_findings(harness_groups, tasks, targets, extra=None, locale="en")        # 1.3.0
+
+# agent_evaluator.criteria (1.5.0)
+extract_criteria(text, max_items=40) -> [{"id", "text"}]
+check_criteria(output, criteria, *, kind=None, pass_share=0.8) -> stored check (advisory)
+mentioned_ids(text) -> set[str]                                                 # ranges expanded
+
+# agent_evaluator.code_outcome (1.5.0)
+parse_test_output(text) -> {"framework", "passed", "failed", "errors", "skipped", "total"} | None
+code_outcome(test_runs, *, edits_after_last_test=0, changed_files=None, criteria=None, change_text=None)
+session_outcome(tool_calls)     # from a LiveGuardrail / Claude Code / OpenCode tool-call log
+
+# agent_evaluator.gate_calibration
+GateLabel(run_id, harness_groups, human, group=None, source=None)              # group/source 1.5.0
+calibrate_gates(labels); calibrate_by_group(labels) -> {"overall", "groups", "sources"}
+recommend_thresholds(report, current=None, *, min_samples=10, min_gain=0.05, group=None)
+
+# agent_evaluator.grounding
+figures_check(text, evidence); quote_grounding(text, evidence); term_consistency(text, evidence)
+sensitive_data(text, basis=None)                                                # 1.4.0
+
+# agent_evaluator.reporting
+generate_comprehensive_html_report(monitor, mode="single", targets=None,
+                                   extra_findings=None, locale="en")             # locale 1.4.0
+output_report.report_data(monitor, *, targets=None, extra_findings=None,
+                          locale="en", harness_groups=None) -> dict              # 1.4.0
+output_report.render_fragment(data, *, css=True) -> str                         # 1.4.0
+report_ko.localize(html) -> str                                                 # 1.5.0
+```
+
+Stored checks share one shape — `{"score", "status", "passed", "not_measured", ...}` plus
+`"advisory": True` for checks that inform but never fail a result (`acceptance_criteria`).
+Not-measured reasons include `no_request` (no request known — Gate A) and `no_baseline` (too few
+earlier runs — Gate D). Set `AGENT_EVALUATOR_REGISTRY=off` to keep a production host from writing the
+data registry in the home folder.
+
+---
+
 ## Public API summary
 
 A curated view of `from agent_evaluator import ...` (the module's `__all__` has ~120 symbols; the 33
@@ -1822,4 +1885,4 @@ FrameworkLiteral,   # a Literal of the 24 frameworks (plus "native")
 
 ---
 
-*Agent Evaluator v1.4.1 — [GitHub](https://github.com/bullpeng72/Agent-Evaluator) | [example directory](../Evaluator_Examples/)*
+*Agent Evaluator v1.5.0 — [GitHub](https://github.com/bullpeng72/Agent-Evaluator) | [example directory](../Evaluator_Examples/)*

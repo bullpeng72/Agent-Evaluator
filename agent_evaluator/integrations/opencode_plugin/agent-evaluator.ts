@@ -341,6 +341,7 @@ class GuardrailSession {
   // SPEC-041: 직전에 transcript로 알린 위반/차단 건수 — session.idle이 턴마다 오므로,
   // 새 위반이 생겼을 때만 synthetic 요약을 transcript에 덧붙여 컨텍스트 부풀림을 막는다.
   reportedViolationCount = 0
+  reportedCodeOutcome = ""
   // SPEC-041 P2.4: circuit breaker 상태 (Claude 훅의 sessions/<id>.circuit.json과 대칭).
   // consecutiveBlocks는 성공 실행(record) 시 0으로 리셋, circuitTripped는 한 번 켜지면
   // 세션 끝까지 유지(sticky). tripped면 tool.execute.before가 throw하지 않고 통과시킨다.
@@ -531,6 +532,24 @@ function countGuardrailViolations(extra: Record<string, any>): number {
  * 점수만 남기면 다음 세션의 모델이 "무엇이 잘못됐는지" 알 수 없으므로, 위반 종류·
  * 대상 도구까지 구체적으로 적는다 — ctx가 이 텍스트를 그대로 색인해 다음 세션
  * 검색 결과로 노출한다. */
+/** v1.5.0 — "code: 3 file(s) changed, last tests 40/41 passed, 1 of 41 tests failed" from the
+ * snapshot's `code_outcome` (LiveGuardrail reads test commands' output and the order of edits). */
+function codeOutcomeLine(extra: Record<string, any>): string | null {
+  const co = extra.code_outcome
+  if (!co || co.not_measured) return null
+  const bits = [`${(co.changed_files ?? []).length} file(s) changed`]
+  if (co.tests) bits.push(`last tests ${co.tests.passed ?? 0}/${co.tests.total ?? 0} passed`)
+  bits.push(...(co.reasons ?? []))
+  return "code: " + bits.join(", ")
+}
+
+/** A key that changes when the code outcome a person should hear about changes. */
+function codeOutcomeKey(extra: Record<string, any>): string {
+  const co = extra.code_outcome
+  if (!co || co.not_measured) return ""
+  return `${co.status}|${co.tests?.passed ?? ""}/${co.tests?.total ?? ""}|${(co.reason_codes ?? []).join(",")}`
+}
+
 function summarizeGuardrailResult(
   sessionId: string,
   extra: Record<string, any>,
@@ -574,7 +593,12 @@ function summarizeGuardrailResult(
     lines.push(`- tool_chain_attack: ${JSON.stringify(tc.attack_patterns_detected)}`)
   }
 
-  if (lines.length === 2) {
+  const violationLines = lines.length - 2
+  // v1.5.0: did the code change work? (same line as the Claude Code SessionEnd summary)
+  const code = codeOutcomeLine(extra)
+  if (code) lines.push(`- ${code}`)
+
+  if (violationLines === 0) {
     lines.push("- no violations detected")
   } else {
     // SPEC-024 REQ-5: 로컬 소형 모델은 도구 이름이 프롬프트에 명시적으로 언급돼야
@@ -642,9 +666,14 @@ async function handleSessionIdle(client: PluginInput["client"], sessionId: strin
     }
     // session.idle은 턴마다 오므로, 깨끗한 세션에 매 턴 "위반 없음" synthetic 파트를
     // 붙이면 컨텍스트만 부풀린다. 차단/위반 총계가 지난번보다 늘었을 때만 기록한다.
+    // v1.5.0: 코드 결과가 바뀌었을 때도(테스트 실패·테스트 안 함 → 알림, 다시 통과 → 회복 알림). 처음부터 통과면 쓰지 않는다.
     const violationCount = countGuardrailViolations(extra)
-    if (violationCount > session.reportedViolationCount) {
-      session.reportedViolationCount = violationCount
+    const codeKey = codeOutcomeKey(extra)
+    const codeChanged = codeKey !== session.reportedCodeOutcome &&
+      (!codeKey.startsWith("pass|") || session.reportedCodeOutcome !== "")
+    if (violationCount > session.reportedViolationCount || codeChanged) {
+      session.reportedViolationCount = Math.max(violationCount, session.reportedViolationCount)
+      session.reportedCodeOutcome = codeKey
       const summary = summarizeGuardrailResult(sessionId, extra, result)
       await recordVerdictToTranscript(client, sessionId, summary)
     }

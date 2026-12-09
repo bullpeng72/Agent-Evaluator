@@ -481,13 +481,15 @@ class LLMJudge:
         response: str,
         context: str | None = None,
         output_model: str | None = None,
+        force: bool = False,
     ) -> dict[str, Any]:
         """
         Judge a single task response.
 
         v1.4.0: ``output_model`` — the model that wrote ``response``. When it is the judge model and
         ``independent_model`` is set, that model scores instead (a model favours its own answers);
-        the result then carries ``"independent_of": output_model``.
+        the result then carries ``"independent_of": output_model``. ``force`` judges regardless of
+        ``sample_rate`` (the daily budget still applies).
 
         Sampling is applied: if ``random() > sample_rate`` the call is skipped
         and ``{"skipped": True}`` is returned.
@@ -513,8 +515,8 @@ class LLMJudge:
         if self._disabled_reason is not None:
             return {"task_id": task_id, "skipped": True, "reason": self._disabled_reason}
 
-        # Sampling gate
-        if self._rng.random() > self.sample_rate:
+        # Sampling gate — v1.5.0: ``force`` (a risky output) skips sampling, not the budget
+        if not force and self._rng.random() > self.sample_rate:
             return {"task_id": task_id, "skipped": True}
 
         # Budget gate

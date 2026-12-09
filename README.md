@@ -3,7 +3,7 @@
 [![PyPI version](https://img.shields.io/pypi/v/agent-evaluator.svg)](https://pypi.org/project/agent-evaluator/)
 [![Python Version](https://img.shields.io/badge/python-3.8%2B-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Version](https://img.shields.io/badge/version-1.4.1-brightgreen.svg)](https://github.com/bullpeng72/Agent-Evaluator)
+[![Version](https://img.shields.io/badge/version-1.5.0-brightgreen.svg)](https://github.com/bullpeng72/Agent-Evaluator)
 
 **Harness Engineering evaluation SDK that judges AI agent deployment readiness through 7 Gates.**
 
@@ -133,6 +133,16 @@ Full Gate reference: [`Docs/05_QUALITY_GATE.md`](https://github.com/bullpeng72/A
   [`Docs/07_CLAUDE_CODE_HOOKS.md`](https://github.com/bullpeng72/Agent-Evaluator/blob/HEAD/Docs/07_CLAUDE_CODE_HOOKS.md) ·
   [`Docs/08_AOO_STACK.md`](https://github.com/bullpeng72/Agent-Evaluator/blob/HEAD/Docs/08_AOO_STACK.md) ·
   [`Docs/09_OPENCODE_VS_CLAUDE_CODE.md`](https://github.com/bullpeng72/Agent-Evaluator/blob/HEAD/Docs/09_OPENCODE_VS_CLAUDE_CODE.md)
+- **Production output evaluation** (1.3–1.5, opt-in) — score each AI output as it is produced:
+  `output_checks=True` checks it was really delivered and that figures, quotes, terms and sensitive data
+  match the evidence; `with_subject` judges it against the real request and acceptance criteria (an
+  unknown request is *not measured*, never guessed); `with_latency_baseline` compares latency with the
+  same work's history; `code_outcome` says whether a code change was tested and passed;
+  `evaluation_record` keeps why a verdict was given; `calibrate_by_group` / `recommend_thresholds`
+  compare the bars with people's decisions; `judge_select="risk"` spends LLM judging on flagged outputs;
+  the single-output report comes as HTML, JSON or an embeddable fragment, in English or Korean.
+  → [`Docs/03_INTEGRATION_GUIDE.md` §15](https://github.com/bullpeng72/Agent-Evaluator/blob/HEAD/Docs/03_INTEGRATION_GUIDE.md#15-evaluating-production-outputs-host-integration-v122) ·
+  [`Docs/14_API_REFERENCE.md` §17](https://github.com/bullpeng72/Agent-Evaluator/blob/HEAD/Docs/14_API_REFERENCE.md#17-production-output-evaluation-v13v15)
 - **Dashboard** — `agent-eval dashboard` (FastAPI): Harness Gate breakdown, File Compare with pairwise
   LLM Judge, anomaly/cost tracking, and a 🔧 Improve tab surfacing the RCA engine.
 - **Harness Autopilot** — `agent-eval autopilot` is an optional governance layer on top of this SDK's
@@ -295,13 +305,14 @@ agent_evaluator/
                       #   opencode, claude)
 
 Evaluator_Examples/   # 33 example files (ch01–ch33)
-tests/                # 5,725+ test functions
+tests/                # 5,780+ test functions
 ```
 
 ---
 
 ## Changelog
 
+- **v1.5.0** (2026-12-09) — Judge against the real request (`with_subject`; unknown request → Gate A not measured), latency against the work's own history (`with_latency_baseline`), `evaluation_record` for why a verdict was given, acceptance criteria (`criteria`), did a code change work (`code_outcome`; Claude Code / OpenCode session summaries), calibration by slice with threshold advice (`calibrate_by_group`, `recommend_thresholds`), risk-first LLM judging (`judge_select="risk"`), the host's own guardrails in Gate E (`with_host_security`), the full report and its advice in Korean; Korean term-check false alarms fixed; no side effects for production evaluation.
 - **v1.4.1** (2026-12-09) — Fix: one shared Korean tokenizer per process (was rebuilt per evaluator — 10x slower); the data registry no longer corrupts under concurrent writers; new example ch33 (production output checks).
 - **v1.4.0** (2026-12-09) — Gate E measures every checked output (secrets and personal IDs); the single-output report as JSON, an embeddable fragment and in Korean, with problem spans marked; an independent judge model for outputs the judge wrote itself.
 - **v1.3.4** (2026-12-08) — Fix: verified failures now count as incomplete in TCR and Gate C; no more term-check false alarms on everyday words.

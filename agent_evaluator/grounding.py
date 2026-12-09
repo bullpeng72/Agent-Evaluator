@@ -365,7 +365,9 @@ def quote_grounding(text: str, evidence: str | None) -> dict:
 
 def _stem(word: str) -> str:
     for p in _PARTICLES:
-        if word.endswith(p) and len(word) - len(p) >= 2:
+        # v1.5.0: a two-syllable particle also comes off a one-syllable noun
+        # ("값으로" → "값", was "값으")
+        if word.endswith(p) and len(word) - len(p) >= (1 if len(p) >= 2 else 2):
             return word[: -len(p)]
     return word
 
@@ -379,8 +381,34 @@ def _words(text: str) -> list[str]:
 _ENDING_SYLLABLES = set("고다며요서면도만를을은는이가에의로와과께며게지네죠야여요든데라")
 
 
+# v1.5.0 — derivations, not typos. Measured on a production pipeline (2026-12-09): all 7 "term
+# differs" warnings on three design / plan / code documents were false; 6 were one of these —
+# 지정↔미지정, 지원↔미지원, 실행↔재실행 (prefix), 독립↔독립적, 실행↔실행되 (suffix),
+# 분해↔분리해 (a verb form). The 7th (반사↔발사) is two real words; rules cannot tell them apart.
+_PREFIXES = set("미재비무불반부전총신구초탈")
+_SUFFIXES = set("적화성해되된됨히상별용들식형님")
+_VERB_FORM_LAST = set("해했되된됨하한함")
+
+
+def _derivation(found: str, expected: str) -> bool:
+    """``expected`` is ``found`` with a prefix / suffix syllable, or a verb form (related word)."""
+    if len(expected) == len(found) + 1:
+        if expected[1:] == found and expected[0] in _PREFIXES:
+            return True
+        if expected[:-1] == found and expected[-1] in _SUFFIXES:
+            return True
+    if len(found) == len(expected) + 1:
+        if found[1:] == expected and found[0] in _PREFIXES:
+            return True
+        if found[:-1] == expected and found[-1] in _SUFFIXES:
+            return True
+    return expected[-1:] in _VERB_FORM_LAST or found[-1:] in _VERB_FORM_LAST
+
+
 def _one_syllable_off(found: str, expected: str) -> bool:
     if found == expected or len(expected) < 2 or len(found) < 1:
+        return False
+    if _derivation(found, expected):
         return False
     if len(expected) == len(found) + 1:  # 한 음절 빠짐
         positions = [i for i in range(len(expected)) if expected[:i] + expected[i + 1 :] == found]

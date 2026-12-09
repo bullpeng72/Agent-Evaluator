@@ -5903,7 +5903,12 @@ def _build_executive_summary(harness_groups: dict, diagnosis: dict[str, Any] | N
         for a in _v_actions[:4]:
             _g = a.get("gate")
             _fld = _pretty_field(a.get("field"))
-            _act = _trim_field_restatement(_fld, a.get("action") or "").rstrip(".")
+            _raw_act = a.get("action") or ""
+            if _REPORT_LOCALE.get() == "ko" and a.get("field") and not a.get("security"):
+                from agent_evaluator.ontology.metric_registry import component_guidance_for as _cg
+
+                _raw_act = _cg(a.get("field"), locale="ko") or _raw_act  # v1.5.0
+            _act = _trim_field_restatement(_fld, _raw_act).rstrip(".")
             _hp = (f" ({a['health'] * 100:.0f}%)"
                    if isinstance(a.get("health"), (int, float)) else "")
             _tag = ""
@@ -5934,7 +5939,8 @@ def _build_executive_summary(harness_groups: dict, diagnosis: dict[str, Any] | N
                 top = sf[0]
                 fld = _pretty_field(top.get("field", ""))
                 act = _trim_field_restatement(
-                    fld, component_guidance_for(top.get("field", "")) or "")
+                    fld, component_guidance_for(top.get("field", ""),
+                                                locale=_REPORT_LOCALE.get()) or "")
                 hp = (f"{top['health'] * 100:.0f}%"
                       if isinstance(top.get("health"), (int, float)) else "")
                 actions.append(
@@ -7890,6 +7896,10 @@ def generate_comprehensive_html_report(monitor, baseline: dict[str, Any] | None 
     })
     try:
         out = _generate_comprehensive_html_report(monitor, baseline, cohort)
+        if locale == "ko":  # v1.5.0: headings, Gate names, tables and summaries in Korean too
+            from agent_evaluator.reporting.report_ko import localize
+
+            out = localize(out)
         return out.replace('<html lang="en">', f'<html lang="{locale}">', 1)
     finally:
         _REPORT_LOCALE.reset(tok_locale)

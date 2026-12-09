@@ -941,6 +941,9 @@ class LiveGuardrail:
                     continue
                 value = output[key]
                 if key in ("stdout", "stderr") and isinstance(value, str):
+                    if key == "stdout" and len(value) > self._max_tool_output_chars:
+                        # v1.5.0: test summaries are at the end of long outputs — keep the tail too
+                        entry["stdout_tail"] = value[-2000:]
                     value = value[: self._max_tool_output_chars]
                 entry[key] = value
         # SPEC-041: 순수 파일 쓰기임을 표시해 둔다 — snapshot()의 tool_parameter_safety
@@ -1187,6 +1190,13 @@ class LiveGuardrail:
             self._tool_chain_attack.detections = self._tool_chain_attack.detections[:_n0]
             _result["tool_chain_attack"] = _tc
 
+        # v1.5.0: did the code change work? — test runs and edits in this session (code_outcome)
+        if self._tool_calls:
+            from agent_evaluator.code_outcome import session_outcome
+
+            _co = session_outcome(self._tool_calls)
+            if not _co.get("not_measured"):
+                _result["code_outcome"] = _co
         return _result
 
     def to_task_extra(self) -> dict[str, Any]:

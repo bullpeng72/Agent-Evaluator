@@ -665,6 +665,14 @@ def _session_end_summary(
     if tc.get("is_suspicious_chain"):
         lines.append(f"tool_chain_attack: {tc.get('attack_patterns_detected')}")
 
+    co = snapshot.get("code_outcome") or {}
+    if co:  # v1.5.0: did the code change work?
+        tests = co.get("tests") or {}
+        bits = [f"{len(co.get('changed_files') or [])} file(s) changed"]
+        if tests:
+            bits.append(f"last tests {tests.get('passed', 0)}/{tests.get('total', 0)} passed")
+        bits += co.get("reasons") or []
+        lines.append("code: " + ", ".join(bits))
     if blocked:
         enforced = sum(1 for x in blocked if x.get("enforced", True))
         lines.append(

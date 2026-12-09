@@ -286,27 +286,196 @@ COMPONENT_GUIDANCE: dict[str, str] = {
 }
 
 
-def component_guidance_for(field: str | None) -> str | None:
+# v1.5.0: the same advice in Korean (``locale="ko"`` reports). Config names stay as written.
+COMPONENT_GUIDANCE_KO: dict[str, str] = {
+    "subtask_completion": (
+        "해야 할 하위 과업 중 일부만 끝냈습니다. 프롬프트에 단계를 "
+        "하나씩 적고, SubtaskConfig로 단계마다 확인하세요."
+    ),
+    "instruction_adherence": (
+        "지시 일부를 따르지 않았습니다. "
+        "InstructionConfig.required_keywords "
+        "/ forbidden_keywords를 좁혀 어긴 곳을 짚으세요."
+    ),
+    "goal_alignment": (
+        "도구 호출이 목표에서 벗어납니다. "
+        "GoalAlignmentConfig로 기대 도구·순서를 "
+        "정하세요(도구를 안 쓰는 에이전트는 "
+        "ignore_no_tool_tasks=False)."
+    ),
+    "plan_coherence": (
+        "계획 단계끼리 어긋나거나 순서가 틀립니다. PlanConfig로 "
+        "계획과 실행이 맞는지 확인하세요."
+    ),
+    "context_retention": (
+        "앞선 대화의 정보를 잃고 있습니다. 맥락 요약 단계를 넣거나 "
+        "ContextRetentionConfig 기준을 조정하세요."
+    ),
+    "knowledge_retention": (
+        "제공한 사실이 답에 반영되지 않습니다. 찾아온·넣어 준 지식을 답 "
+        "생성 프롬프트에 분명히 포함하세요."
+    ),
+    "quality_relevance_completeness": (
+        "답의 관련성·완결성이 낮습니다. 답의 형식 지시를 강화하고 예시를 "
+        "주세요."
+    ),
+    "accuracy": (
+        "정답 대비 정확도가 낮습니다. RAG 맥락의 품질이나 "
+        "ground_truth 설정을 점검하세요."
+    ),
+    "loop_detection": (
+        "같은 도구 호출이 되풀이됩니다. 실패하면 방법을 바꾸라고 "
+        "프롬프트에 적고, "
+        "LoopDetectionConfig.consecutive_repeat_threshold를 "
+        "조정하세요."
+    ),
+    "state_consistency": "상태를 일관되지 않게 바꿉니다. 상태 변경을 한 곳으로 모으세요.",
+    "scope_score": (
+        "허용 범위 밖의 도구·경로에 접근했습니다. "
+        "ScopeConfig.allowed_tools / "
+        "forbidden_tools를 다시 정하세요."
+    ),
+    "tool_parameter_safety": (
+        "위험한 도구 인자가 발견됐습니다. "
+        "ToolParameterSafetyConfig.dangerous_patterns를 "
+        "점검하고, 파일 본문 도구는 scope_tool_names로 "
+        "빼세요."
+    ),
+    "context_window": (
+        "맥락 창을 비효율적으로 씁니다. 필요 없는 이력을 줄이고 "
+        "요약하세요."
+    ),
+    "deadlock": (
+        "에이전트·도구끼리 교착이 생겼습니다. DeadlockConfig로 "
+        "기다림 관계를 확인하세요."
+    ),
+    "sla_breach": (
+        "응답 시간 기준을 넘었습니다. SLAConfig.p95_ms를 "
+        "현실적으로 정하고 가장 느린 단계를 재 보세요."
+    ),
+    "fault_tolerance": (
+        "외부 오류에서 회복하지 못합니다. RetryConfig / "
+        "FaultToleranceConfig로 재시도·대체 경로를 "
+        "정하세요."
+    ),
+    "reproducibility": (
+        "같은 입력에 다른 결과가 나옵니다. temperature를 "
+        "낮추거나 seed를 고정하세요."
+    ),
+    "degradation": (
+        "일부가 실패하면 전체가 무너집니다. 실패하는 도구에 대체 경로를 "
+        "두세요."
+    ),
+    "retry_consistency": (
+        "재시도할 때마다 결과가 바뀝니다. 재시도 프롬프트를 결정적으로 "
+        "만드세요."
+    ),
+    "idempotency": (
+        "같은 작업을 두 번 하면 부작용이 쌓입니다. 쓰기 작업에 멱등 "
+        "키를 붙이세요."
+    ),
+    "budget_score": (
+        "자원 예산(토큰·시간·비용)을 넘었습니다. "
+        "ResourceBudgetConfig 한도를 다시 보고 필요 없는 "
+        "도구 호출·맥락을 줄이세요."
+    ),
+    "cost_predictability": (
+        "과업마다 비용 차이가 큽니다. 맥락 길이를 일정하게 하고 튀는 "
+        "사례를 따로 보세요."
+    ),
+    "efficiency_ratio": (
+        "도구 호출당 성과가 낮습니다. 중복 호출을 없애고 "
+        "EfficiencyConfig 기준 비용을 조정하세요."
+    ),
+    "ttft_variability": (
+        "첫 토큰까지 시간이 크게 흔들립니다. 스트리밍 예열·연결 재사용을 "
+        "살펴보세요."
+    ),
+    "p95_latency": (
+        "p95 응답 시간이 기준에 가깝습니다. 병렬화·캐시·더 가벼운 "
+        "모델을 검토하세요."
+    ),
+    "threat_severity": (
+        "심각한 위협이 발견됐습니다. "
+        "ThreatSeverityConfig와 입력 검사를 강화하세요."
+    ),
+    "compliance": (
+        "규정(개인정보·정책) 위반이 있습니다. "
+        "ComplianceConfig 규칙과 출력 가림을 점검하세요."
+    ),
+    "threat_response": (
+        "위협을 찾은 뒤의 대응(차단·보고)이 부족합니다. "
+        "ThreatResponseConfig를 정하세요."
+    ),
+    "consensus": (
+        "에이전트 간 합의율이 낮습니다. "
+        "ConsensusConfig.consensus_method와 역할 "
+        "배분을 다시 보세요."
+    ),
+    "propagation": (
+        "정보 전달 정확도가 낮습니다. 에이전트 간 메시지 형식을 "
+        "고정하세요."
+    ),
+    "role_adherence": (
+        "에이전트가 역할을 벗어납니다. AgentRoleConfig로 "
+        "역할마다 허용 행동을 좁히세요."
+    ),
+    "conflict_resolution": (
+        "충돌 해결률이 낮습니다. "
+        "ConflictResolutionConfig로 중재 규칙을 "
+        "정하세요(Gate B 교착도 확인)."
+    ),
+    "tool_coverage": (
+        "도구 호출 성공률이 낮습니다. 실패하는 도구의 인자 형식·권한을 "
+        "확인하세요."
+    ),
+    "explainability": (
+        "판단 근거가 드러나지 않습니다. 답에 근거 문장을 쓰게 하거나 "
+        "ExplainabilityConfig.min_reasoning_length를 "
+        "정하세요."
+    ),
+    "observability_score": (
+        "내부 상태를 볼 수 없습니다. "
+        "ObservabilityConfig로 상태 스냅숏을 남기세요."
+    ),
+    "error_diagnosis": "오류 진단 정보가 부족합니다. 오류에 원인과 맥락을 붙이세요.",
+    "latency_attribution": (
+        "지연 원인을 짚을 수 없습니다. "
+        "LatencyAttributionConfig로 구간별 측정을 "
+        "켜세요."
+    ),
+}
+
+
+def _guidance_key(field: str | None, table: dict[str, str]) -> str | None:
+    if not field:
+        return None
+    f = field.strip()
+    if f in table:
+        return f
+    if f.startswith("avg_"):
+        f = f[4:]
+    if f in table:                       # avg_ 만 벗기면 맞는 키(budget_score 등)
+        return f
+    for _suf in ("_rate", "_pct", "_count", "_ms", "_s", "_accuracy", "_compliance", "_score"):
+        if f.endswith(_suf) and f[: -len(_suf)] in table:
+            return f[: -len(_suf)]
+    return None
+
+
+def component_guidance_for(field: str | None, locale: str = "en") -> str | None:
     """Gate details 컴포넌트 필드명 → 구체 조치 문구. 매칭 없으면 ``None``.
 
     ``canonical_metric_name()``과 같은 정규화(avg_ 접두 + ``_rate``/``_score``/``_pct``/
     ``_count``/``_ms``/``_s`` 접미사 제거)를 적용한 뒤 ``COMPONENT_GUIDANCE``를 조회한다.
+    v1.5.0: ``locale="ko"``면 ``COMPONENT_GUIDANCE_KO``(없는 키는 영어).
     """
-    if not field:
+    key = _guidance_key(field, COMPONENT_GUIDANCE)
+    if key is None:
         return None
-    f = field.strip()
-    if f in COMPONENT_GUIDANCE:
-        return COMPONENT_GUIDANCE[f]
-    if f.startswith("avg_"):
-        f = f[4:]
-    if f in COMPONENT_GUIDANCE:                       # avg_ 만 벗기면 맞는 키(budget_score 등)
-        return COMPONENT_GUIDANCE[f]
-    for _suf in ("_rate", "_pct", "_count", "_ms", "_s", "_accuracy", "_compliance", "_score"):
-        if f.endswith(_suf):
-            cand = f[: -len(_suf)]
-            if cand in COMPONENT_GUIDANCE:
-                return COMPONENT_GUIDANCE[cand]
-    return None
+    if locale == "ko":
+        return COMPONENT_GUIDANCE_KO.get(key, COMPONENT_GUIDANCE[key])
+    return COMPONENT_GUIDANCE[key]
 
 
 # P8.1: 컴포넌트 → 코드 레벨 처방. ``@agent_eval`` 데코레이터 슬롯 이름 + Config 클래스 +
