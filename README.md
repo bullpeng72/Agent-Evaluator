@@ -312,9 +312,9 @@ tests/                # 5,780+ test functions
 
 ## Changelog
 
-- **v1.5.0** (2026-12-09) — Judge against the real request (`with_subject`; unknown request → Gate A not measured), latency against the work's own history (`with_latency_baseline`), `evaluation_record` for why a verdict was given, acceptance criteria (`criteria`), did a code change work (`code_outcome`; Claude Code / OpenCode session summaries), calibration by slice with threshold advice (`calibrate_by_group`, `recommend_thresholds`), risk-first LLM judging (`judge_select="risk"`), the host's own guardrails in Gate E (`with_host_security`), the full report and its advice in Korean; Korean term-check false alarms fixed; no side effects for production evaluation.
-- **v1.4.1** (2026-12-09) — Fix: one shared Korean tokenizer per process (was rebuilt per evaluator — 10x slower); the data registry no longer corrupts under concurrent writers; new example ch33 (production output checks).
-- **v1.4.0** (2026-12-09) — Gate E measures every checked output (secrets and personal IDs); the single-output report as JSON, an embeddable fragment and in Korean, with problem spans marked; an independent judge model for outputs the judge wrote itself.
+- **v1.5.0** (2026-12-09) — Judge against the real request and acceptance criteria; latency vs. history; did the code change work; calibration advice from people's verdicts; risk-first LLM judging; full Korean report.
+- **v1.4.1** (2026-12-09) — Fix: one Korean tokenizer per process (10x faster); registry safe under concurrent writers.
+- **v1.4.0** (2026-12-09) — Sensitive-data checks in Gate E; single-output report as JSON / fragment / Korean; independent judge model.
 - **v1.3.4** (2026-12-08) — Fix: verified failures now count as incomplete in TCR and Gate C; no more term-check false alarms on everyday words.
 - **v1.3.3** (2026-12-08) — One rule and wording for stored checks (`check_status`, `check_findings`); output checks in the stored shape; repeated-failure count.
 - **v1.3.2** (2026-12-08) — `grounding` (figures, quotes, terms vs. evidence); host checks in the same findings list; reason codes; profile aliases; pipeline verdicts.
