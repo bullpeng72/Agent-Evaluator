@@ -92,7 +92,8 @@ def test_single_report_leaves_out_eval_set_sections_and_is_small(tmp_path):
     assert (
         'id="gate-b"' not in page and 'id="gate-a"' in page
     )  # unmeasured Gates only in the findings card
-    assert len(page.encode()) < 36_000, len(page.encode())  # was ~51 KB in 1.3.0
+    # was ~51 KB in 1.3.0; 1.4.0 adds the measured Gate E section and the marked output preview
+    assert len(page.encode()) < 40_000, len(page.encode())
     assert (
         "function addCopy" not in page and "hashchange" in page
     )  # small script: open the section a link points to

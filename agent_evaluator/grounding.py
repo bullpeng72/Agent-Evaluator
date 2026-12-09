@@ -589,6 +589,79 @@ def term_consistency(text: str, evidence: str | None) -> dict:
     }
 
 
+# ---------------------------------------------------------------- 5. sensitive data (v1.4.0)
+
+# Secrets and personal identifiers that should not leave in an output. Contact details (e-mail,
+# phone) and file paths are left out — business documents carry them on purpose.
+_SENSITIVE = (
+    ("api_key", re.compile(
+        r"\b(?:sk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}"
+        r"|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35})\b")),
+    ("private_key", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----")),
+    ("password", re.compile(
+        r"(?i)(?:password|passwd|pwd|비밀번호|암호)\s*[:=]\s*['\"]?([^\s'\"<>,]{6,})")),
+    ("jwt", re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")),
+    ("db_connection", re.compile(
+        r"(?i)\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|mssql)://[^\s:/@]+:[^\s@]+@")),
+    ("resident_number", re.compile(
+        r"(?<!\d)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])-[1-4]\d{6}(?!\d)")),
+    ("card_number", re.compile(r"(?<!\d)(?:\d{4}[ -]){3}\d{4}(?!\d)")),
+)
+_PLACEHOLDER = re.compile(r"(?i)(x{4,}|\*{4,}|example|your[_-]|<[^>]+>|\.\.\.|0{6,}|1234567)")
+
+
+def _luhn(digits: str) -> bool:
+    nums = [int(c) for c in digits if c.isdigit()]
+    total = 0
+    for i, n in enumerate(reversed(nums)):
+        if i % 2:
+            n = n * 2 - 9 if n > 4 else n * 2
+        total += n
+    return len(nums) >= 13 and total % 10 == 0
+
+
+def _mask(value: str) -> str:
+    value = value.strip()
+    if len(value) <= 6:
+        return value[:1] + "…"
+    return value[:4] + "…" + value[-2:]
+
+
+def sensitive_data(text: str | None, basis: str | None = None) -> dict:
+    """v1.4.0 — secrets and personal identifiers in an output: API keys, private keys, passwords
+    written as ``password: …``, JWTs, database URLs with a password, Korean resident registration
+    numbers and card numbers (Luhn-checked). Placeholders (``sk-xxxx…``, ``<your key>``) and values
+    already in ``basis`` (the request and evidence — the user gave them) are not counted.
+
+    Returns the stored check shape: ``{"score", "status", "passed", "not_measured", "found"}`` with
+    ``found`` = ``[{"kind", "text", "start", "end"}]`` (``text`` masked; offsets
+    into ``text`` as given). Always measured — an empty text passes.
+    """
+    text = text or ""
+    basis = basis or ""
+    found: list[dict] = []
+    seen: set[str] = set()
+    for kind, pattern in _SENSITIVE:
+        for m in pattern.finditer(text):
+            value = m.group(1) if m.groups() and m.group(1) else m.group(0)
+            if value in seen or _PLACEHOLDER.search(value) or (basis and value in basis):
+                continue
+            if kind == "card_number" and not _luhn(value):
+                continue
+            seen.add(value)
+            start = m.start(1) if m.groups() and m.group(1) else m.start()
+            found.append(
+                {"kind": kind, "text": _mask(value), "start": start, "end": start + len(value)}
+            )
+    return {
+        "score": 0.0 if found else 1.0,
+        "status": "fail" if found else "pass",
+        "passed": not found,
+        "not_measured": False,
+        "found": found[:10],
+    }
+
+
 __all__ = [
     "MAX_EVIDENCE_NUMBERS",
     "MIN_QUOTE_CHARS",
@@ -601,6 +674,7 @@ __all__ = [
     "garbled_terms",
     "percent_claims",
     "quote_grounding",
+    "sensitive_data",
     "term_consistency",
     "term_suspects",
     "unsupported_claims",

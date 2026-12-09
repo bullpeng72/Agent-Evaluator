@@ -125,6 +125,18 @@ _TEXT: dict[str, dict[str, tuple[str, str]]] = {
             '근거 자료의 낱말과 한 음절 다른 낱말("1분기"→"1분")을 찾습니다.',
         ),
     },
+    "sensitive_data": {
+        "en": (
+            "The output contains a secret or a personal identifier",
+            "API keys, passwords, private keys, resident registration and card numbers "
+            "that were not in the request or evidence.",
+        ),
+        "ko": (
+            "민감 정보가 들어 있습니다",
+            "요청·근거에 없던 API 키·비밀번호·개인 키·주민등록번호·카드 번호가 "
+            "결과물에 있는지 봅니다.",
+        ),
+    },
 }
 _FAILURE_TEXT = {
     "empty": {"en": "the output is empty", "ko": "결과물이 비어 있습니다"},
@@ -289,6 +301,20 @@ def _signal_findings(tasks: list[Any], locale: str) -> list[dict[str, Any]]:
                     detail={"quotes": quotes["unsupported"]},
                 )
             )
+        sensitive = signals.get("sensitive") or {}
+        if sensitive.get("found"):  # v1.4.0
+            out.append(
+                _finding(
+                    "sensitive_data",
+                    "fail",
+                    locale,
+                    gate="E",
+                    measured=len(sensitive["found"]),
+                    target=0,
+                    detail={"found": sensitive["found"]},
+                    anchor="gate-e",
+                )
+            )
         terms = signals.get("terms") or {}
         if terms.get("suspects"):
             out.append(
@@ -325,6 +351,8 @@ def output_findings(
     gates = _gate_findings(harness_groups or {}, targets, locale)
     if any(f["code"].startswith("output_") for f in signals):
         gates = [f for f in gates if f["gate"] != "A"]
+    if any(f["code"] == "sensitive_data" for f in signals):  # v1.4.0: one problem, one line
+        gates = [f for f in gates if f["gate"] != "E"]
     own = {f["code"] for f in signals + gates}
     host = [
         {
@@ -373,6 +401,7 @@ _CHECK_TEXT_CODE = {
     "quote_grounding": "quotes_unsupported",
     "term_consistency": "terms_suspect",
     "slide_count": "format_slide_count",
+    "sensitive_data": "sensitive_data",
 }
 
 
@@ -403,13 +432,15 @@ def _examples(check: dict[str, Any]) -> list[str]:
         *(w.get("word") for w in check.get("words") or [] if isinstance(w, dict)),
         *(f.get("test") for f in check.get("failures") or [] if isinstance(f, dict)),
         *(check.get("unassigned") or []),
+        *(f.get("text") for f in check.get("found") or [] if isinstance(f, dict)),
     ]
     return [str(x) for x in raw if x][:3]
 
 
 def check_texts(locale: str = "ko") -> dict[str, dict[str, str]]:
     """``{"title": {code: …}, "help": {code: …}}`` for the stored check codes the SDK owns
-    (Gates A–G, ``numeric_grounding``, ``quote_grounding``, ``term_consistency``, ``slide_count``) —
+    (Gates A–G, ``numeric_grounding``, ``quote_grounding``, ``term_consistency``, ``slide_count``,
+    ``sensitive_data``) —
     for a host UI that renders stored checks itself."""
     titles, helps = {}, {}
     for code, text_code in _CHECK_TEXT_CODE.items():

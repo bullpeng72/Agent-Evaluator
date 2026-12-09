@@ -387,6 +387,7 @@ class LLMJudge:
         call_fn: Callable[[str, str, str], Any] | None = None,
         request_timeout: float | None = None,
         think: bool | None = False,
+        independent_model: str | None = None,
     ) -> None:
         if not 0.0 <= sample_rate <= 1.0:
             raise ValueError(f"sample_rate must be in [0, 1]; got {sample_rate}")
@@ -416,6 +417,8 @@ class LLMJudge:
         self.model = model if model is not None else _resolve_default_model()
         # escalation_model: primary 점수가 escalation_threshold 미만이면 이 모델로 재채점
         self.escalation_model: str | None = escalation_model
+        # v1.4.0: when the output was written by the judge model itself, score with this model
+        self.independent_model: str | None = independent_model
         self.escalation_threshold: float = float(escalation_threshold)
         self.sample_rate = sample_rate
         self.budget_per_day = budget_per_day
@@ -477,9 +480,14 @@ class LLMJudge:
         question: str,
         response: str,
         context: str | None = None,
+        output_model: str | None = None,
     ) -> dict[str, Any]:
         """
         Judge a single task response.
+
+        v1.4.0: ``output_model`` — the model that wrote ``response``. When it is the judge model and
+        ``independent_model`` is set, that model scores instead (a model favours its own answers);
+        the result then carries ``"independent_of": output_model``.
 
         Sampling is applied: if ``random() > sample_rate`` the call is skipped
         and ``{"skipped": True}`` is returned.
@@ -520,7 +528,13 @@ class LLMJudge:
             return {"task_id": task_id, "skipped": True, "reason": "budget_exceeded"}
 
         # Run the judge
-        result = self._call_judge(task_id, question, response, context)
+        if self.independent_model and output_model and output_model == self.model:
+            result = self._call_judge(task_id, question, response, context,
+                                      _model=self.independent_model)
+            if not result.get("error"):
+                result["independent_of"] = output_model
+        else:
+            result = self._call_judge(task_id, question, response, context)
 
         # Escalation: primary overall 점수 < escalation_threshold 이면 상위 모델로 재채점
         # self.model을 뮤테이션하지 않고 _model 파라미터로 전달 — 스레드 세이프

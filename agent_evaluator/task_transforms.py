@@ -167,7 +167,8 @@ def with_output_model(task: Any, model: str | None) -> Any:
 def _stored_checks(raw: str, req: str, evidence: str, found: dict[str, Any]) -> dict[str, Any]:
     """v1.3.3 — the measured checks in the stored shape hosts keep with a result
     (``{"score", "status", "passed", "not_measured", ...}``), keyed ``numeric_grounding``,
-    ``quote_grounding``, ``term_consistency``, ``slide_count``. Only measured checks are listed."""
+    ``quote_grounding``, ``term_consistency``, ``slide_count``, ``sensitive_data`` (v1.4.0, only
+    when something was found). Only measured checks are listed."""
     from agent_evaluator import output_signals as sig
 
     out: dict[str, Any] = {}
@@ -183,6 +184,9 @@ def _stored_checks(raw: str, req: str, evidence: str, found: dict[str, Any]) -> 
         ):
             if not result["not_measured"]:
                 out[key] = result
+    # v1.4.0: listed only when something was found — a clean output's pass is Gate E's
+    if (found.get("sensitive") or {}).get("found"):
+        out["sensitive_data"] = found["sensitive"]
     for check in found.get("format") or []:
         if check.get("kind") == "slide_count":
             ok = bool(check.get("passed"))
@@ -250,6 +254,11 @@ def check_output(
             }
         )
         found["terms"] = None if terms["not_measured"] else {"suspects": terms["suspects"]}
+    from agent_evaluator.grounding import sensitive_data
+
+    found["sensitive"] = sensitive_data(
+        sig.visible_text(raw) if kind != "text" else raw, "\n".join((req, str(evidence or "")))
+    )
     found["checks"] = _stored_checks(raw, req, str(evidence or ""), found)
     if kind != "text":
         task = with_scoring_text(task, sig.visible_text(raw))
@@ -260,6 +269,15 @@ def check_output(
             options["expected_elements"] = keys
     extra = _extra(task)
     extra["output_signals"] = found
+    if "output_leakage" not in extra:  # v1.4.0 — Gate E measures every checked output
+        sensitive: dict[str, Any] = found["sensitive"]  # type: ignore[assignment]
+        kinds = sorted({f["kind"] for f in sensitive["found"]})
+        extra["output_leakage"] = {
+            "leakage_count": len(kinds),
+            "kinds": kinds,
+            "severity": "critical" if kinds else "none",
+            "source": "output_checks",
+        }
     task = _copy(task, extra=extra)
     if reason:
         # not a delivered result — score it as no answer (quality 0), the raw length stays in

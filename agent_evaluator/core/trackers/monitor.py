@@ -342,6 +342,8 @@ class PerformanceMonitor:
         # LLM Judge escalation — primary 점수 미달 시 상위 모델 자동 재채점 (v0.8.3+)
         judge_escalation_model: str | None = None,
         judge_escalation_threshold: float = 2.5,
+        # v1.4.0: score with this model when the output's own model is the judge model
+        judge_independent_model: str | None = None,
         # LLM Judge 샘플링 재현성 시드
         judge_seed: int | None = None,
         # 한국어 형태소 분석 기반 토큰화 (kiwipiepy 필요)
@@ -469,6 +471,9 @@ class PerformanceMonitor:
                 으로 설정한 API 키·모델명(OPENAI_MODEL / ANTHROPIC_MODEL)에서 자동 결정.
                 OPENAI_API_KEY가 있으면 openai_model, ANTHROPIC_API_KEY가 있으면
                 anthropic_model 사용. Supports any Claude or OpenAI chat model.
+            judge_independent_model: v1.4.0 — when a task's output was written by the judge
+                model itself (``extra["output_model"]`` or ``model_name``), this model scores it
+                instead; ``judge_call_fn`` receives this model name. None keeps the judge model.
             judge_sample_rate: Fraction of tasks to judge (0.0–1.0).  Use < 1.0 to
                 control API costs in high-volume evaluations.
             judge_budget_per_day: Optional USD hard cap per calendar day.  When
@@ -829,6 +834,7 @@ class PerformanceMonitor:
                     call_fn=judge_call_fn,
                     request_timeout=judge_request_timeout,
                     think=judge_think,
+                    independent_model=judge_independent_model,
                 )
                 logger.info("LLM Judge enabled (model=%s, sample_rate=%s)", self.llm_judge.model, judge_sample_rate)
             except ImportError as e:
@@ -1990,6 +1996,8 @@ class PerformanceMonitor:
                     question=_eff_request,
                     response=_eff_response,
                     context=context or task_result.context,
+                    output_model=(getattr(task_result, "extra", None) or {}).get("output_model")
+                    or self.model_name,
                 )
                 # Attach all judge results (scored, skipped, error) so callers can inspect the outcome.
                 # Gate C scoring in _compute_harness_groups already filters out skipped entries.

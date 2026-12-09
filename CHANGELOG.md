@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.4.0 (2026-12-09) — Gate E measures every checked output; single-output report as data, fragment and Korean
+
+A production host showed Gate E as "not measured" for almost every output (the security trackers are opt-in), its reports were English only, and it had to open each report in a new tab.
+
+- ✨ **`grounding.sensitive_data(text, basis=)`** — secrets and personal identifiers in an output (API keys, private keys, `password: …`, JWTs, database URLs with a password, Korean resident registration numbers, Luhn-checked card numbers). Placeholders and values already in the request or evidence are not counted; values are masked. Contact details and file paths are left out on purpose.
+- ✨ **`output_checks=True` measures Gate E** — every checked output records `extra["output_leakage"]` from that check (unless a security tracker already did), so Gate E is 1.0 for a clean output and 0 when a secret leaks, instead of "not measured". The stored check `sensitive_data` (kept only when something was found — a clean output's pass is Gate E's) and the finding "The output contains a secret or a personal identifier" (Korean wording included) replace the generic Gate E line.
+- ✨ **`reporting.output_report.report_data(monitor, targets=, extra_findings=, locale=)`** — the single-output report as JSON: verdict (`pass` / `check` / `review` / `no_data`), findings, Gates with targets, what was not measured and why, who scored it, and the output's visible text with problem spans (unsupported figures, quotes, terms, sensitive data — masked). **`render_fragment(data)`** — an embeddable HTML fragment (no `<html>`, CSS scoped under `.aer`).
+- ✨ **`generate_comprehensive_html_report(..., locale="ko")`** — the single-output parts (verdict, what to check, output preview with marked spans, scorer line) and `<html lang>` in Korean; Gate detail sections stay in English.
+- ✨ **Independent judge** — `PerformanceMonitor(judge_independent_model=…)` (`LLMJudge(independent_model=…)`): when a task's output was written by the judge model itself (`extra["output_model"]` or `model_name`), that model scores it instead (`judge_call_fn` receives its name; the result carries `independent_of`). Reports name the model that actually scored, so the "judged its own output" warning no longer fires when the independent judge stepped in.
+- ✅ 22 new tests.
+
 ## v1.3.4 (2026-12-08) — a verified failure is not complete; everyday period words are not broken terms
 
 Found while re-tuning a production host's evaluation bars on its Korean golden set (15 outputs labelled by people).

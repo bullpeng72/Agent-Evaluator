@@ -241,6 +241,17 @@ _ACC_MEASURED: contextvars.ContextVar[bool] = contextvars.ContextVar(
     "ae_acc_measured", default=True)
 _HOST_TARGETS: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar(
     "ae_host_targets", default=None)
+# v1.4.0: the language of the single-output parts ("en" | "ko")
+_REPORT_LOCALE: contextvars.ContextVar[str] = contextvars.ContextVar("ae_report_locale",
+                                                                     default="en")
+
+
+def _single_verdict(key: str) -> str:
+    """v1.4.0 — the single-output verdict in the report's locale."""
+    from agent_evaluator.reporting.output_report import _words
+
+    mark = {"review": "⚠ ", "check": "⚠ ", "pass": "✓ "}.get(key, "")
+    return mark + str(_words(_REPORT_LOCALE.get())[key])
 
 
 def _single_mode() -> bool:
@@ -5859,17 +5870,17 @@ def _build_executive_summary(harness_groups: dict, diagnosis: dict[str, Any] | N
             + ", ".join(_but_gates) + ")") if _but_gates else ""
 
     if fails:
-        verdict = "⚠ Review this output" if _single_mode() else "❌ Not deployment-ready"
+        verdict = _single_verdict("review") if _single_mode() else "❌ Not deployment-ready"
         vcolor = "#ef4444"
         detail = f"{len(fails)} Gate(s) failing: " + ", ".join(
             f"{k} ({_GATE_FULL[k]})" for k, _, _ in fails) + _but
     elif warns:
-        verdict = "⚠ Check this output" if _single_mode() else "⚠️ Deploy with caution"
+        verdict = _single_verdict("check") if _single_mode() else "⚠️ Deploy with caution"
         vcolor = "#f59e0b"
         detail = f"{len(warns)} Gate(s) below target: " + ", ".join(
             f"{k} ({_GATE_FULL[k]})" for k, _, _ in warns) + _but
     elif gate_rows:
-        verdict = "✓ No issues found" if _single_mode() else "✅ Deployment-ready"
+        verdict = _single_verdict("pass") if _single_mode() else "✅ Deployment-ready"
         vcolor = "#10b981"
         detail = f"All {len(gate_rows)} measured Gates pass."
     else:
@@ -7130,68 +7141,78 @@ def _scoring_line(harness_groups: dict[str, Any] | None) -> str:
     also wrote the output (``model_name`` or a task's ``extra["output_model"]``)."""
     from agent_evaluator import __version__ as _sdk_version
 
+    from agent_evaluator.reporting.output_report import judge_used
+
     scorer = _REPORT_SCORER.get() or {}
-    judge = scorer.get("judge_model")
+    judge = judge_used(list(_REPORT_TASKS.get()), scorer.get("judge_model"))
     writers = {str(m) for m in [scorer.get("execution_model")] + [
         (getattr(t, "extra", None) or {}).get("output_model") for t in _REPORT_TASKS.get()] if m}
     version = ((harness_groups or {}).get("overall") or {}).get("scoring_version")
+    from agent_evaluator.reporting.output_report import _words
+
+    words = _words(_REPORT_LOCALE.get())
     bits = [f"Agent-Evaluator {_esc(_sdk_version)}"]
     if version:
-        bits.append(f"scoring rules {_esc(version)}")
-    bits.append(f"LLM judge {_esc(judge)}" if judge else "rule-based checks only (no LLM judge)")
+        bits.append(f"{words['rules']} {_esc(version)}")
+    bits.append(f"{words['judge']} {_esc(judge)}" if judge else _esc(words["no_judge"]))
     warn = ""
     if judge and judge in writers:
-        warn = ('<p class="fd-self">&#9888; The judge model also wrote this output — it tends to '
-                'favour its own answers. Use a different judge model for independent scoring.</p>')
-    return f'<p class="fd-m fd-scorer">Scored by {" · ".join(bits)}</p>{warn}'
+        warn = f'<p class="fd-self">&#9888; {_esc(words["self_judge"])}</p>'
+    return f'<p class="fd-m fd-scorer">{words["scored_by"]} {" · ".join(bits)}</p>{warn}'
 
 
 def _build_findings(harness_groups: dict[str, Any] | None) -> str:
     """v1.3.0 — single-output mode: one list of what to check (output checks + Gates below target),
     each with what was measured and a link to its section; Gates not measured are listed
-    with why."""
+    with why. v1.4.0: in the report's locale, with the output preview (problem spans marked)."""
     if not _single_mode():
         return ""
-    from agent_evaluator.findings import not_measured, output_findings
+    from agent_evaluator.reporting.output_report import CSS, _words, build_data, preview_html
     from agent_evaluator.utils.targets import load_targets
 
-    targets = _HOST_TARGETS.get() or load_targets()
-    found = output_findings(harness_groups, list(_REPORT_TASKS.get()), targets,
-                            extra=list(_REPORT_EXTRA.get()))
-    skipped = not_measured(harness_groups)
-    if not found and not skipped:
-        return ""
+    locale = _REPORT_LOCALE.get()
+    words = _words(locale)
+    scorer = _REPORT_SCORER.get() or {}
+    data = build_data(harness_groups or {}, list(_REPORT_TASKS.get()),
+                      judge_model=scorer.get("judge_model"),
+                      execution_model=scorer.get("execution_model"),
+                      targets=_HOST_TARGETS.get() or load_targets(),
+                      extra_findings=list(_REPORT_EXTRA.get()), locale=locale)
+    found, skipped = data["findings"], data["not_measured"]
 
     def _num(v: Any) -> str:
         if isinstance(v, float):
             return f"{v:.2f}"
         return _esc(", ".join(map(str, v)) if isinstance(v, list) else str(v))
 
+    detail_word = "자세히" if locale == "ko" else "details"
     items = []
     for f in found:
         meas = ""
         if f["measured"] is not None or f["target"] is not None:
             _measured = _num(f["measured"]) if f["measured"] is not None else "—"
-            _target = f' · target {_num(f["target"])}' if f["target"] is not None else ""
-            meas = f' <span class="fd-m">measured {_measured}{_target}</span>'
+            _target = (f' · {words["target"]} {_num(f["target"])}'
+                       if f["target"] is not None else "")
+            meas = f' <span class="fd-m">{words["measured"]} {_measured}{_target}</span>'
         figs = (f["detail"] or {}).get("figures")
         if figs:
-            meas += f' <span class="fd-m">not in the evidence: {_num(figs)}</span>'
-        link = f' <a href="#{f["anchor"]}">details</a>' if f.get("anchor") else ""
+            meas += f' <span class="fd-m">{_esc(words["kinds"]["figure"])}: {_num(figs)}</span>'
+        link = f' <a href="#{f["anchor"]}">{detail_word}</a>' if f.get("anchor") else ""
         _mark = "&#10007;" if f["severity"] == "fail" else "&#9888;"
         items.append(f'<li class="fd-{f["severity"]}"><b>{_mark}</b> '
                      f'{_esc(f["title"])}{meas}{link}</li>')
     if not items:
-        items.append('<li class="fd-ok">&#10003; Nothing to check — '
-                     'every measured item met its target.</li>')
+        items.append(f'<li class="fd-ok">&#10003; {_esc(words["nothing"])}</li>')
     nm = "".join(f'<li>Gate {s_["gate"]}: {_esc(s_["reason"] or s_["state"])}</li>'
                  for s_ in skipped)
-    return ('<div class="gate-section findings" id="findings"><h2>What to check</h2>'
+    preview = preview_html(data)
+    return (f'<div class="gate-section findings" id="findings"><h2>{_esc(words["what"])}</h2>'
             + _scoring_line(harness_groups)
             + f'<ul class="fd-list">{"".join(items)}</ul>'
-            + (f'<details class="fd-nm"><summary>Not measured for this output '
+            + (f'<details class="fd-nm"><summary>{_esc(words["not_measured"])} '
                f'({len(skipped)})</summary>'
                f'<ul>{nm}</ul></details>' if skipped else "")
+            + (f'<style>{CSS}</style><div class="aer">{preview}</div>' if preview else "")
             + '</div>')
 
 
@@ -7831,7 +7852,8 @@ def generate_comprehensive_html_report(monitor, baseline: dict[str, Any] | None 
                                        cohort: list[dict[str, Any]] | None = None, *,
                                        targets: dict[str, Any] | None = None,
                                        mode: str = "evalset",
-                                       extra_findings: list[dict[str, Any]] | None = None) -> str:
+                                       extra_findings: list[dict[str, Any]] | None = None,
+                                       locale: str = "en") -> str:
     """Generate the report — see ``_generate_comprehensive_html_report``.
 
     v1.2.2 keyword options:
@@ -7843,12 +7865,21 @@ def generate_comprehensive_html_report(monitor, baseline: dict[str, Any] | None 
 
     v1.3.2: ``extra_findings`` — the host's own findings (``findings.output_findings`` shape) shown
     in the single-output "What to check" card next to the SDK's.
+
+    v1.4.0: ``locale`` (``"en"`` | ``"ko"``) — the single-output parts (verdict, what to check, the
+    output preview with problem spans marked, scorer line) and ``<html lang>``; the Gate detail
+    sections stay in English.
     """
     if mode not in ("evalset", "single"):
         raise ValueError('mode must be "evalset" or "single"')
+    from agent_evaluator.findings import LOCALES
+
+    if locale not in LOCALES:
+        raise ValueError(f"locale must be one of {LOCALES}")
     from agent_evaluator.utils.targets import _coerce
 
     tok_mode = _REPORT_MODE.set(mode)
+    tok_locale = _REPORT_LOCALE.set(locale)
     tok_targets = _HOST_TARGETS.set(_coerce(targets) if targets else None)
     tok_acc = _ACC_MEASURED.set(True)
     tok_tasks = _REPORT_TASKS.set(tuple(getattr(monitor, "tasks", None) or ()))
@@ -7858,8 +7889,10 @@ def generate_comprehensive_html_report(monitor, baseline: dict[str, Any] | None 
         "execution_model": getattr(monitor, "model_name", None),
     })
     try:
-        return _generate_comprehensive_html_report(monitor, baseline, cohort)
+        out = _generate_comprehensive_html_report(monitor, baseline, cohort)
+        return out.replace('<html lang="en">', f'<html lang="{locale}">', 1)
     finally:
+        _REPORT_LOCALE.reset(tok_locale)
         _REPORT_TASKS.reset(tok_tasks)
         _REPORT_EXTRA.reset(tok_extra)
         _REPORT_SCORER.reset(tok_scorer)

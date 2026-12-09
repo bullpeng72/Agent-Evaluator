@@ -3,7 +3,7 @@
 [![PyPI version](https://img.shields.io/pypi/v/agent-evaluator.svg)](https://pypi.org/project/agent-evaluator/)
 [![Python Version](https://img.shields.io/badge/python-3.8%2B-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Version](https://img.shields.io/badge/version-1.3.4-brightgreen.svg)](https://github.com/bullpeng72/Agent-Evaluator)
+[![Version](https://img.shields.io/badge/version-1.4.0-brightgreen.svg)](https://github.com/bullpeng72/Agent-Evaluator)
 
 **Harness Engineering evaluation SDK that judges AI agent deployment readiness through 7 Gates.**
 
@@ -301,6 +301,7 @@ tests/                # 5,725+ test functions
 
 ## Changelog
 
+- **v1.4.0** (2026-12-09) — Gate E measures every checked output (secrets and personal IDs); the single-output report as JSON, an embeddable fragment and in Korean, with problem spans marked; an independent judge model for outputs the judge wrote itself.
 - **v1.3.4** (2026-12-08) — Fix: verified failures now count as incomplete in TCR and Gate C; no more term-check false alarms on everyday words.
 - **v1.3.3** (2026-12-08) — One rule and wording for stored checks (`check_status`, `check_findings`); output checks in the stored shape; repeated-failure count.
 - **v1.3.2** (2026-12-08) — `grounding` (figures, quotes, terms vs. evidence); host checks in the same findings list; reason codes; profile aliases; pipeline verdicts.
