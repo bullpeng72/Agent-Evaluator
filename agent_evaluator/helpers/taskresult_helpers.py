@@ -500,9 +500,16 @@ def estimate_tokens(text: str, model: str = "gpt-3.5-turbo") -> int:
             enc = tiktoken.encoding_for_model(model)
         except KeyError:
             enc = tiktoken.get_encoding("cl100k_base")
-        return len(enc.encode(text))
+        return len(enc.encode(text, disallowed_special=()))
     except ImportError:
         pass
+    except Exception as e:
+        # tiktoken installed but unusable right now — most commonly a blocked network
+        # on first use of an encoding (tiktoken fetches its BPE rank file over HTTP and
+        # caches it; a closed/air-gapped network never gets that far). Falling through to
+        # the heuristic below keeps every Gate measurable instead of letting this one
+        # exception take the whole TaskResult creation down with it.
+        logger.warning("tiktoken token counting failed (falling back to heuristic): %s", e)
 
     # Fallback: 언어별 휴리스틱 (영문 4자 ≈ 1토큰, 한글 1.5자 ≈ 1토큰)
     # Use pre-compiled patterns (avoid per-call recompilation)

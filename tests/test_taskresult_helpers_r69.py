@@ -331,6 +331,31 @@ class TestEstimateTokens:
         long = estimate_tokens("hello world this is a much longer text that should produce more tokens than the short one")
         assert long > short
 
+    def test_tiktoken_installed_but_raising_falls_back_instead_of_propagating(self):
+        """tiktoken importable but unusable right now (e.g. a closed network blocks the
+        first-use fetch of its BPE rank file) must fall back to the heuristic, not raise —
+        the only prior guard was `except ImportError`, which does not catch this case."""
+        import sys
+        import types
+
+        fake_tiktoken = types.ModuleType("tiktoken")
+        fake_tiktoken.encoding_for_model = MagicMock(
+            side_effect=RuntimeError("network unreachable while fetching BPE ranks")
+        )
+        fake_tiktoken.get_encoding = MagicMock(
+            side_effect=RuntimeError("network unreachable while fetching BPE ranks")
+        )
+        original = sys.modules.get("tiktoken")
+        sys.modules["tiktoken"] = fake_tiktoken
+        try:
+            result = estimate_tokens("hello world, this should fall back to the heuristic")
+        finally:
+            if original is not None:
+                sys.modules["tiktoken"] = original
+            else:
+                del sys.modules["tiktoken"]
+        assert result > 0
+
 
 # ============================================================================
 # extract_tool_calls_from_langchain()
