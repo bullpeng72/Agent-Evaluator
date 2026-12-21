@@ -1464,7 +1464,9 @@ def cmd_gate(args: argparse.Namespace) -> int:
                 from agent_evaluator.serve.loader import parse_file
 
                 _rf = parse_file(result_file)
-                _html = generate_html_from_result_file(_rf, baseline=_bl_full)
+                _html = generate_html_from_result_file(
+                    _rf, baseline=_bl_full, locale=getattr(args, "locale", None) or "en",
+                )
                 Path(_html_out).write_text(_html, encoding="utf-8")
                 print(f"{D}HTML report: {_html_out}{R}")
             except Exception as exc:  # pragma: no cover - defensive

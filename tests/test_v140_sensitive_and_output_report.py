@@ -140,6 +140,38 @@ def test_report_locale_is_validated() -> None:
         report_data(_problem_monitor(), locale="fr")
 
 
+# ---- generate_html_from_result_file(locale=) — `agent-eval gate --html-out --locale` ----------
+
+def _result_file_for(monitor: PerformanceMonitor):
+    import tempfile
+    from pathlib import Path
+
+    from agent_evaluator.serve.loader import parse_file
+
+    monitor.output_dir = Path(tempfile.mkdtemp())
+    monitor.save_to_file("run")
+    return parse_file(monitor.output_dir / "run.json")
+
+
+def test_generate_html_from_result_file_locale_ko_renders_korean() -> None:
+    from agent_evaluator.reporting.comprehensive_report import generate_html_from_result_file
+
+    rf = _result_file_for(_monitor("매출 보고 요약입니다. 매출은 전년보다 늘었습니다."))
+    html_en = generate_html_from_result_file(rf)
+    html_ko = generate_html_from_result_file(rf, locale="ko")
+    assert '<html lang="en">' in html_en
+    assert '<html lang="ko">' in html_ko
+    assert any(0xAC00 <= ord(c) <= 0xD7A3 for c in html_ko)
+
+
+def test_generate_html_from_result_file_locale_is_validated() -> None:
+    from agent_evaluator.reporting.comprehensive_report import generate_html_from_result_file
+
+    rf = _result_file_for(_monitor("매출 보고 요약입니다. 매출은 전년보다 늘었습니다."))
+    with pytest.raises(ValueError):
+        generate_html_from_result_file(rf, locale="fr")
+
+
 # ---- independent judge (v1.4.0) ------------------------------------------------------------
 def _judged_monitor(output_model: str, independent: str | None) -> tuple[PerformanceMonitor, list]:
     called: list[str] = []

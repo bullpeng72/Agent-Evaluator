@@ -8274,297 +8274,315 @@ def _generate_comprehensive_html_report(monitor, baseline: dict[str, Any] | None
 # ---------------------------------------------------------------------------
 
 def generate_html_from_result_file(rf, baseline: dict[str, Any] | None = None,
-                                   cohort: list[dict[str, Any]] | None = None) -> str:
+                                   cohort: list[dict[str, Any]] | None = None,
+                                   *, locale: str = "en") -> str:
     """ResultFile 객체에서 Harness Gate A–G 중심 HTML 리포트를 생성한다.
 
     Args:
         rf: loader.ResultFile 인스턴스
         baseline: (선택) 비교 기준 결과 dict — ``generate_comprehensive_html_report()``의
             동일 인자와 같은 규칙(Gate RCA 진단 섹션의 감지 모드 전환).
+        locale: "en" (default) or "ko" — same meaning as ``generate_comprehensive_html_report``'s.
 
     Returns:
         Self-contained HTML string.
     """
-    # --- Scalar helpers ---
-    def _f(v: Any, default: float = 0.0) -> float:
+    from agent_evaluator.findings import LOCALES
+    if locale not in LOCALES:
+        raise ValueError(f"locale must be one of {LOCALES}")
+    _tok_locale = _REPORT_LOCALE.set(locale)
+    try:
+        # --- Scalar helpers ---
+        def _f(v: Any, default: float = 0.0) -> float:
+            try:
+                return float(v) if v is not None else default
+            except (TypeError, ValueError):
+                return default
+
+        # Basic metrics
+        tcr_data = rf.accuracy_metrics.get("tcr", {}) or {}
+        acc_data = rf.accuracy_metrics.get("accuracy_scores", {}) or {}
+        hall_data = rf.accuracy_metrics.get("hallucination", {}) or {}
+        lat_data = rf.efficiency_metrics.get("latency", {}) or {}
+        tok_data = rf.efficiency_metrics.get("tokens", {}) or {}
+
+        # Use the ResultFile properties (not the raw dict) so the headline TCR /
+        # Accuracy inherit the same "fall back to mean(per-task score) x 100 when the
+        # stored aggregate is absent" rule the dashboard's detail view uses — a
+        # partial / older / external file otherwise reads 0.0% here but the real
+        # number on the dashboard.
+        tcr = _f(getattr(rf, "tcr", None), _f(tcr_data.get("tcr")))
+        success_rate = _f(tcr_data.get("success_rate"))
+        if tcr_data.get("success_rate") is None and getattr(rf, "tasks", None):
+            # Full Success Rate = count(completion_score >= 1.0) / N x 100 — exactly
+            # what calculate_tcr() stores and the dashboard's "Full" bucket shows.
+            _cs = [t.completion_score for t in rf.tasks
+                   if isinstance(getattr(t, "completion_score", None), (int, float))]
+            if _cs:
+                success_rate = sum(1 for c in _cs if c >= 1.0) / len(_cs) * 100.0
+        acc = _f(getattr(rf, "accuracy", None), _f(acc_data.get("overall_accuracy")))
+        latency = _f(getattr(rf, "avg_latency", None), _f(lat_data.get("mean")))
+        hall_rate = _f(hall_data.get("overall_rate"))
+
+        # When the file carries no ``efficiency_metrics.latency`` block but the tasks
+        # have execution_time, synthesise the mean/p95 the Gate D panel shows — so it
+        # matches the dashboard, which computes those per-task in the same case.
+        if not lat_data and getattr(rf, "tasks", None):
+            _xs = sorted(
+                t.execution_time for t in rf.tasks
+                if isinstance(getattr(t, "execution_time", None), (int, float))
+                and t.execution_time > 0
+            )
+            if _xs:
+                lat_data = {
+                    "mean": sum(_xs) / len(_xs),
+                    "p50": _xs[min(len(_xs) - 1, int(len(_xs) * 0.50))],
+                    "p90": _xs[min(len(_xs) - 1, int(len(_xs) * 0.90))],
+                    "p95": _xs[min(len(_xs) - 1, int(len(_xs) * 0.95))],
+                    "p99": _xs[min(len(_xs) - 1, int(len(_xs) * 0.99))],
+                }
+        # Same for the token block — synthesise Σ / avg from per-task tokens_used so
+        # the Gate D "Total Tokens" / "Cost/Task" KPIs match ResultFile.total_tokens
+        # (which R2 gave this fallback) and the CSV export.
+        if not tok_data and getattr(rf, "tasks", None):
+            _tt = _ti = _to = 0
+            _tc = 0.0
+            for _t in rf.tasks:
+                _tu = getattr(_t, "tokens_used", None) or {}
+                _i, _o = _tu.get("input", 0) or 0, _tu.get("output", 0) or 0
+                _n = _tu.get("total")
+                _tt += int(_n) if isinstance(_n, (int, float)) else int(_i) + int(_o)
+                _ti += int(_i) if isinstance(_i, (int, float)) else 0
+                _to += int(_o) if isinstance(_o, (int, float)) else 0
+            _nt = len(rf.tasks) or 1
+            if _tt:
+                tok_data = {
+                    "total_tokens": _tt, "total_input_tokens": _ti,
+                    "total_output_tokens": _to,
+                    "avg_tokens_per_task": round(_tt / _nt, 1),
+                }
+        # Every per-task number below (TCR/accuracy/CI/confidence n) is computed from
+        # the parsed task list — so the headline "N tasks" and the confidence tier
+        # must key off that same count. Fall back to the declared total_tasks only
+        # when no tasks were parsed (e.g. a summary-only file). A JSON whose
+        # total_tasks field disagrees with its actual entries (partial write, a
+        # trimmed/sampled set) otherwise makes the report internally contradictory.
+        # ResultFile.task_count == this same rule (parsed count, fallback declared);
+        # use the property so the dashboard and this report can never drift apart.
+        total_tasks = getattr(rf, "task_count", None)
+        if total_tasks is None:
+            total_tasks = len(rf.tasks) if getattr(rf, "tasks", None) else rf.total_tasks
+
+        harness_groups: dict = getattr(rf, "harness_groups", None) or {}
+        has_agentic = getattr(rf, "has_agentic", False)
+
+        # accuracy_metrics dict for task_type breakdown
+        accuracy_metrics: dict = acc_data
+
+        # hallucination_data
+        hallucination_data: dict = hall_data
+
+        # quality_metrics from quality_detail
+        quality_metrics: dict = {}
+        if getattr(rf, "has_quality_detail", False):
+            qd = rf.quality_detail
+            try:
+                quality_metrics = {
+                    "total_evaluated": len(getattr(qd, "evaluations", [])),
+                    "avg_total_score": _f(getattr(qd, "avg_score", 0)),
+                    "dimension_scores": dict(getattr(qd, "dimension_summary", {})),
+                }
+            except Exception:
+                pass
+
+        # retry metrics
+        retry_metrics: dict = {}
+        if has_agentic:
+            ag = rf.agentic
+            retry = (ag.get("retry_summary") if isinstance(ag, dict)
+                     else getattr(ag, "retry_summary", None))
+            if isinstance(retry, dict):
+                retry_metrics = retry
+
+        # latency stats
+        latency_stats: dict = lat_data
+
+        # token stats
+        token_stats: dict = tok_data
+
+        # tool_selection_stats
+        tool_selection_stats: dict = {}
+        if has_agentic:
+            ag = rf.agentic
+            tool_eff = (ag.get("tool_efficiency") if isinstance(ag, dict)
+                        else getattr(ag, "tool_efficiency", None))
+            tool_sel = (ag.get("tool_selection_summary") if isinstance(ag, dict)
+                        else getattr(ag, "tool_selection_summary", None))
+            if isinstance(tool_eff, dict):
+                tool_selection_stats.update(tool_eff)
+            if isinstance(tool_sel, dict):
+                tool_selection_stats.update(tool_sel)
+
+        # coordination / workflow
+        coordination_stats: dict = {}
+        workflow_stats: dict = {}
+        if has_agentic:
+            ag = rf.agentic
+            coord = (ag.get("coordination_summary") if isinstance(ag, dict)
+                     else getattr(ag, "coordination_summary", None))
+            workflow = (ag.get("workflow_summary") if isinstance(ag, dict)
+                        else getattr(ag, "workflow_summary", None))
+            if isinstance(coord, dict):
+                coordination_stats = coord
+            if isinstance(workflow, dict):
+                workflow_stats = workflow
+
+        # LLM Judge
+        llm_judge_data = None
+        if getattr(rf, "has_llm_judge", False):
+            llm_judge_data = rf.llm_judge
+
+        # Advanced
+        has_advanced = getattr(rf, "has_advanced", False)
+        adv_metrics: dict = {}
+        if has_advanced:
+            try:
+                adv_metrics = rf.advanced.summary or {}
+            except Exception:
+                pass
+
+        has_rag = getattr(rf, "has_rag", False)
+        rag_metrics: dict = rf.rag_metrics if has_rag else {}
+
+        has_conversation = getattr(rf, "has_conversation", False)
+        conversation_sessions: list = rf.conversation_sessions if has_conversation else []
+
+        # Gate RCA 진단 — baseline 없이도 절대 임계값 기반으로 동작(rca.diagnose() 참고).
         try:
-            return float(v) if v is not None else default
-        except (TypeError, ValueError):
-            return default
+            recommendation_log_path = rf.path.parent / "recommendation_outcomes.jsonl"
+        except Exception:
+            recommendation_log_path = None
+        _experiments_log = Path(".aoo/experiments.jsonl")
+        experiments_log_path = _experiments_log if _experiments_log.is_file() else None
+        current_dict = rf.raw or {}
 
-    # Basic metrics
-    tcr_data = rf.accuracy_metrics.get("tcr", {}) or {}
-    acc_data = rf.accuracy_metrics.get("accuracy_scores", {}) or {}
-    hall_data = rf.accuracy_metrics.get("hallucination", {}) or {}
-    lat_data = rf.efficiency_metrics.get("latency", {}) or {}
-    tok_data = rf.efficiency_metrics.get("tokens", {}) or {}
-
-    # Use the ResultFile properties (not the raw dict) so the headline TCR /
-    # Accuracy inherit the same "fall back to mean(per-task score) x 100 when the
-    # stored aggregate is absent" rule the dashboard's detail view uses — a
-    # partial / older / external file otherwise reads 0.0% here but the real
-    # number on the dashboard.
-    tcr = _f(getattr(rf, "tcr", None), _f(tcr_data.get("tcr")))
-    success_rate = _f(tcr_data.get("success_rate"))
-    if tcr_data.get("success_rate") is None and getattr(rf, "tasks", None):
-        # Full Success Rate = count(completion_score >= 1.0) / N x 100 — exactly
-        # what calculate_tcr() stores and the dashboard's "Full" bucket shows.
-        _cs = [t.completion_score for t in rf.tasks
-               if isinstance(getattr(t, "completion_score", None), (int, float))]
-        if _cs:
-            success_rate = sum(1 for c in _cs if c >= 1.0) / len(_cs) * 100.0
-    acc = _f(getattr(rf, "accuracy", None), _f(acc_data.get("overall_accuracy")))
-    latency = _f(getattr(rf, "avg_latency", None), _f(lat_data.get("mean")))
-    hall_rate = _f(hall_data.get("overall_rate"))
-
-    # When the file carries no ``efficiency_metrics.latency`` block but the tasks
-    # have execution_time, synthesise the mean/p95 the Gate D panel shows — so it
-    # matches the dashboard, which computes those per-task in the same case.
-    if not lat_data and getattr(rf, "tasks", None):
-        _xs = sorted(
-            t.execution_time for t in rf.tasks
-            if isinstance(getattr(t, "execution_time", None), (int, float))
-            and t.execution_time > 0
-        )
-        if _xs:
-            lat_data = {
-                "mean": sum(_xs) / len(_xs),
-                "p50": _xs[min(len(_xs) - 1, int(len(_xs) * 0.50))],
-                "p90": _xs[min(len(_xs) - 1, int(len(_xs) * 0.90))],
-                "p95": _xs[min(len(_xs) - 1, int(len(_xs) * 0.95))],
-                "p99": _xs[min(len(_xs) - 1, int(len(_xs) * 0.99))],
-            }
-    # Same for the token block — synthesise Σ / avg from per-task tokens_used so
-    # the Gate D "Total Tokens" / "Cost/Task" KPIs match ResultFile.total_tokens
-    # (which R2 gave this fallback) and the CSV export.
-    if not tok_data and getattr(rf, "tasks", None):
-        _tt = _ti = _to = 0
-        _tc = 0.0
-        for _t in rf.tasks:
-            _tu = getattr(_t, "tokens_used", None) or {}
-            _i, _o = _tu.get("input", 0) or 0, _tu.get("output", 0) or 0
-            _n = _tu.get("total")
-            _tt += int(_n) if isinstance(_n, (int, float)) else int(_i) + int(_o)
-            _ti += int(_i) if isinstance(_i, (int, float)) else 0
-            _to += int(_o) if isinstance(_o, (int, float)) else 0
-        _nt = len(rf.tasks) or 1
-        if _tt:
-            tok_data = {
-                "total_tokens": _tt, "total_input_tokens": _ti,
-                "total_output_tokens": _to,
-                "avg_tokens_per_task": round(_tt / _nt, 1),
-            }
-    # Every per-task number below (TCR/accuracy/CI/confidence n) is computed from
-    # the parsed task list — so the headline "N tasks" and the confidence tier
-    # must key off that same count. Fall back to the declared total_tasks only
-    # when no tasks were parsed (e.g. a summary-only file). A JSON whose
-    # total_tasks field disagrees with its actual entries (partial write, a
-    # trimmed/sampled set) otherwise makes the report internally contradictory.
-    # ResultFile.task_count == this same rule (parsed count, fallback declared);
-    # use the property so the dashboard and this report can never drift apart.
-    total_tasks = getattr(rf, "task_count", None)
-    if total_tasks is None:
-        total_tasks = len(rf.tasks) if getattr(rf, "tasks", None) else rf.total_tasks
-
-    harness_groups: dict = getattr(rf, "harness_groups", None) or {}
-    has_agentic = getattr(rf, "has_agentic", False)
-
-    # accuracy_metrics dict for task_type breakdown
-    accuracy_metrics: dict = acc_data
-
-    # hallucination_data
-    hallucination_data: dict = hall_data
-
-    # quality_metrics from quality_detail
-    quality_metrics: dict = {}
-    if getattr(rf, "has_quality_detail", False):
-        qd = rf.quality_detail
+        diagnosis_html = ""
+        diag_result: dict[str, Any] | None = None
         try:
-            quality_metrics = {
-                "total_evaluated": len(getattr(qd, "evaluations", [])),
-                "avg_total_score": _f(getattr(qd, "avg_score", 0)),
-                "dimension_scores": dict(getattr(qd, "dimension_summary", {})),
-            }
+            diagnosis_html = _build_diagnosis(
+                current_dict, baseline, recommendation_log_path=recommendation_log_path,
+            )
+        except Exception:
+            pass
+        try:
+            # 컴포넌트 shortfall은 항상 절대 상태 기준(baseline 유무와 무관하게 "지금 이 Gate를
+            # 끄는 컴포넌트가 무엇인가"). 진단 섹션은 별도로 baseline 회귀 모드를 쓴다.
+            from agent_evaluator.rca import diagnose as _diagnose
+            diag_result = _diagnose(current_dict, None)
         except Exception:
             pass
 
-    # retry metrics
-    retry_metrics: dict = {}
-    if has_agentic:
-        ag = rf.agentic
-        retry = ag.get("retry_summary") if isinstance(ag, dict) else getattr(ag, "retry_summary", None)
-        if isinstance(retry, dict):
-            retry_metrics = retry
-
-    # latency stats
-    latency_stats: dict = lat_data
-
-    # token stats
-    token_stats: dict = tok_data
-
-    # tool_selection_stats
-    tool_selection_stats: dict = {}
-    if has_agentic:
-        ag = rf.agentic
-        tool_eff = ag.get("tool_efficiency") if isinstance(ag, dict) else getattr(ag, "tool_efficiency", None)
-        tool_sel = ag.get("tool_selection_summary") if isinstance(ag, dict) else getattr(ag, "tool_selection_summary", None)
-        if isinstance(tool_eff, dict):
-            tool_selection_stats.update(tool_eff)
-        if isinstance(tool_sel, dict):
-            tool_selection_stats.update(tool_sel)
-
-    # coordination / workflow
-    coordination_stats: dict = {}
-    workflow_stats: dict = {}
-    if has_agentic:
-        ag = rf.agentic
-        coord = ag.get("coordination_summary") if isinstance(ag, dict) else getattr(ag, "coordination_summary", None)
-        workflow = ag.get("workflow_summary") if isinstance(ag, dict) else getattr(ag, "workflow_summary", None)
-        if isinstance(coord, dict):
-            coordination_stats = coord
-        if isinstance(workflow, dict):
-            workflow_stats = workflow
-
-    # LLM Judge
-    llm_judge_data = None
-    if getattr(rf, "has_llm_judge", False):
-        llm_judge_data = rf.llm_judge
-
-    # Advanced
-    has_advanced = getattr(rf, "has_advanced", False)
-    adv_metrics: dict = {}
-    if has_advanced:
+        _tasks_list = list(getattr(rf, "tasks", []) or [])
+        _cur_file = getattr(rf, "path", None)
+        _res_dir = str(Path(_cur_file).parent) if _cur_file else None
+        # rf.raw already carries tasks[] + evaluators.security; fall back defensively.
+        _ins_input: dict[str, Any] = dict(current_dict) if isinstance(current_dict, dict) else {}
+        if not _ins_input.get("tasks"):
+            _ins_input["tasks"] = _review_dict_tasks(_tasks_list)
+        _narrative = ""
+        _insights_obj: dict[str, Any] = {}
         try:
-            adv_metrics = rf.advanced.summary or {}
+            from agent_evaluator.reporting.insights import build_insights as _build_insights
+            try:
+                from agent_evaluator.utils.targets import load_targets
+                _targets = load_targets()      # .aoo/targets.json (SPEC-041 P43)
+            except Exception:
+                _targets = None
+            try:
+                from agent_evaluator.utils.reference import load_reference
+                _reference = load_reference()  # .aoo/reference.json (SPEC-041 P53)
+            except Exception:
+                _reference = None
+            _dlp = Path(".aoo/decisions.jsonl")
+            _decision_log = _dlp if _dlp.is_file() else None
+            _insights_obj = _build_insights(
+                _ins_input, baseline, recommendation_log_path=recommendation_log_path,
+                experiments_log_path=experiments_log_path, cohort=cohort, targets=_targets,
+                reference=_reference, history_dir=_res_dir, current_file=_cur_file,
+                decision_log_path=_decision_log,
+            ) or {}
+            _narrative = _insights_obj.get("narrative", "")
+        except Exception:
+            pass
+        _fault_injection = None
+        _lineage_dict: dict[str, Any] = {}
+        try:
+            _lineage_dict = (_ins_input.get("extra_metrics") or {}).get("lineage") or {}
+            _fault_injection = _lineage_dict.get("fault_injection")
+        except Exception:
+            pass
+        failure_cases_html = ""
+        try:
+            failure_cases_html = _build_failure_cases(
+                _tasks_list, total_tasks=total_tasks, baseline=baseline,
+            )
         except Exception:
             pass
 
-    has_rag = getattr(rf, "has_rag", False)
-    rag_metrics: dict = rf.rag_metrics if has_rag else {}
-
-    has_conversation = getattr(rf, "has_conversation", False)
-    conversation_sessions: list = rf.conversation_sessions if has_conversation else []
-
-    # Gate RCA 진단 — baseline 없이도 절대 임계값 기반으로 동작(rca.diagnose() 참고).
-    try:
-        recommendation_log_path = rf.path.parent / "recommendation_outcomes.jsonl"
-    except Exception:
-        recommendation_log_path = None
-    _experiments_log = Path(".aoo/experiments.jsonl")
-    experiments_log_path = _experiments_log if _experiments_log.is_file() else None
-    current_dict = rf.raw or {}
-
-    diagnosis_html = ""
-    diag_result: dict[str, Any] | None = None
-    try:
-        diagnosis_html = _build_diagnosis(
-            current_dict, baseline, recommendation_log_path=recommendation_log_path,
-        )
-    except Exception:
-        pass
-    try:
-        # 컴포넌트 shortfall은 항상 절대 상태 기준(baseline 유무와 무관하게 "지금 이 Gate를
-        # 끄는 컴포넌트가 무엇인가"). 진단 섹션은 별도로 baseline 회귀 모드를 쓴다.
-        from agent_evaluator.rca import diagnose as _diagnose
-        diag_result = _diagnose(current_dict, None)
-    except Exception:
-        pass
-
-    _tasks_list = list(getattr(rf, "tasks", []) or [])
-    _cur_file = getattr(rf, "path", None)
-    _res_dir = str(Path(_cur_file).parent) if _cur_file else None
-    # rf.raw already carries tasks[] + evaluators.security; fall back defensively.
-    _ins_input: dict[str, Any] = dict(current_dict) if isinstance(current_dict, dict) else {}
-    if not _ins_input.get("tasks"):
-        _ins_input["tasks"] = _review_dict_tasks(_tasks_list)
-    _narrative = ""
-    _insights_obj: dict[str, Any] = {}
-    try:
-        from agent_evaluator.reporting.insights import build_insights as _build_insights
+        ci_data: dict[str, Any] = {}
         try:
-            from agent_evaluator.utils.targets import load_targets
-            _targets = load_targets()      # .aoo/targets.json (SPEC-041 P43)
+            ci_data = _metric_ci_data(_tasks_list)
         except Exception:
-            _targets = None
+            pass
+
+        operational_html = ""
         try:
-            from agent_evaluator.utils.reference import load_reference
-            _reference = load_reference()  # .aoo/reference.json (SPEC-041 P53)
+            operational_html = _build_operational_signals(
+                (rf.raw or {}).get("anomaly_data"),
+                getattr(rf, "feedback_data", None),
+                getattr(rf, "streaming_data", None),
+            )
         except Exception:
-            _reference = None
-        _dlp = Path(".aoo/decisions.jsonl")
-        _decision_log = _dlp if _dlp.is_file() else None
-        _insights_obj = _build_insights(
-            _ins_input, baseline, recommendation_log_path=recommendation_log_path,
-            experiments_log_path=experiments_log_path, cohort=cohort, targets=_targets,
-            reference=_reference, history_dir=_res_dir, current_file=_cur_file,
-            decision_log_path=_decision_log,
-        ) or {}
-        _narrative = _insights_obj.get("narrative", "")
-    except Exception:
-        pass
-    _fault_injection = None
-    _lineage_dict: dict[str, Any] = {}
-    try:
-        _lineage_dict = (_ins_input.get("extra_metrics") or {}).get("lineage") or {}
-        _fault_injection = _lineage_dict.get("fault_injection")
-    except Exception:
-        pass
-    failure_cases_html = ""
-    try:
-        failure_cases_html = _build_failure_cases(
-            _tasks_list, total_tasks=total_tasks, baseline=baseline,
-        )
-    except Exception:
-        pass
+            pass
 
-    ci_data: dict[str, Any] = {}
-    try:
-        ci_data = _metric_ci_data(_tasks_list)
-    except Exception:
-        pass
-
-    operational_html = ""
-    try:
-        operational_html = _build_operational_signals(
-            (rf.raw or {}).get("anomaly_data"),
-            getattr(rf, "feedback_data", None),
-            getattr(rf, "streaming_data", None),
-        )
-    except Exception:
-        pass
-
-    # Build HTML — SPEC-044: shared 3-tier assembler.
-    _ctx = {
-        "insights": _insights_obj,
-        "get": _insights_obj.get,
-        "harness_groups": harness_groups,
-        "total_tasks": total_tasks, "tcr": tcr, "acc": acc, "latency": latency,
-        "ci_data": ci_data, "narrative": _narrative, "diag_result": diag_result,
-        "success_rate": success_rate, "accuracy_metrics": accuracy_metrics,
-        "quality_metrics": quality_metrics, "retry_metrics": retry_metrics,
-        "hallucination_data": hallucination_data, "llm_judge_data": llm_judge_data,
-        "latency_stats": latency_stats, "token_stats": token_stats,
-        "ins_input": _ins_input, "tool_selection_stats": tool_selection_stats,
-        "has_agentic": has_agentic, "coordination_stats": coordination_stats,
-        "workflow_stats": workflow_stats, "adv_metrics": adv_metrics,
-        "rag_metrics": rag_metrics, "has_advanced": has_advanced,
-        "has_rag": has_rag, "has_conversation": has_conversation,
-        "conversation_sessions": conversation_sessions, "tasks_list": _tasks_list,
-        "baseline": baseline, "current_dict": current_dict, "res_dir": _res_dir,
-        "cur_file": _cur_file, "hall_rate": hall_rate,
-        "recommendation_log_path": recommendation_log_path,
-        "failure_cases_html": failure_cases_html,
-        "gate_e_html": _build_gate_e_from_rf(rf, harness_groups.get("E", {})),
-        "operational_html": operational_html,
-        "diagnosis_html": diagnosis_html,
-        "fault_injection": _fault_injection,
-        "lineage": _lineage_dict,
-    }
-    parts = _assemble_report_body(_ctx)
-    _toc = _build_toc(''.join(x for x in parts if isinstance(x, str)))
-    if _toc:
-        parts.insert(2, _toc)
-    return ''.join(parts)
+        # Build HTML — SPEC-044: shared 3-tier assembler.
+        _ctx = {
+            "insights": _insights_obj,
+            "get": _insights_obj.get,
+            "harness_groups": harness_groups,
+            "total_tasks": total_tasks, "tcr": tcr, "acc": acc, "latency": latency,
+            "ci_data": ci_data, "narrative": _narrative, "diag_result": diag_result,
+            "success_rate": success_rate, "accuracy_metrics": accuracy_metrics,
+            "quality_metrics": quality_metrics, "retry_metrics": retry_metrics,
+            "hallucination_data": hallucination_data, "llm_judge_data": llm_judge_data,
+            "latency_stats": latency_stats, "token_stats": token_stats,
+            "ins_input": _ins_input, "tool_selection_stats": tool_selection_stats,
+            "has_agentic": has_agentic, "coordination_stats": coordination_stats,
+            "workflow_stats": workflow_stats, "adv_metrics": adv_metrics,
+            "rag_metrics": rag_metrics, "has_advanced": has_advanced,
+            "has_rag": has_rag, "has_conversation": has_conversation,
+            "conversation_sessions": conversation_sessions, "tasks_list": _tasks_list,
+            "baseline": baseline, "current_dict": current_dict, "res_dir": _res_dir,
+            "cur_file": _cur_file, "hall_rate": hall_rate,
+            "recommendation_log_path": recommendation_log_path,
+            "failure_cases_html": failure_cases_html,
+            "gate_e_html": _build_gate_e_from_rf(rf, harness_groups.get("E", {})),
+            "operational_html": operational_html,
+            "diagnosis_html": diagnosis_html,
+            "fault_injection": _fault_injection,
+            "lineage": _lineage_dict,
+        }
+        parts = _assemble_report_body(_ctx)
+        _toc = _build_toc(''.join(x for x in parts if isinstance(x, str)))
+        if _toc:
+            parts.insert(2, _toc)
+        out = ''.join(parts)
+        if locale == "ko":
+            from agent_evaluator.reporting.report_ko import localize
+            out = localize(out)
+        return out.replace('<html lang="en">', f'<html lang="{locale}">', 1)
+    finally:
+        _REPORT_LOCALE.reset(_tok_locale)
 
 
 # ---------------------------------------------------------------------------

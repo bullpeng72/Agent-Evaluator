@@ -1190,6 +1190,13 @@ def main() -> None:
             "+ the one next command — for a PR body."
         ),
     )
+    gate_p.add_argument(
+        "--locale", choices=["en", "ko"], default=None,
+        help=(
+            "Language of the --html-out report. Default: en. Has no effect without "
+            "--html-out."
+        ),
+    )
     _gate_scope = gate_p.add_mutually_exclusive_group()
     _gate_scope.add_argument(
         "--provider", metavar="NAME",

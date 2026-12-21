@@ -45,6 +45,10 @@ agent-eval decisions record .aoo/decisions.jsonl --outcome {accepted|held|overri
 #   concurrent `gate --decision-log` runs used to silently pick "the latest," risking the wrong gate run)
 agent-eval gate result.json --digest                    # also print PM / QA / engineer briefs after the table (P34)
 agent-eval gate result.json --html-out report.html      # SPEC-044 REQ-7: also write the full HTML report to that path (same baseline as the gate); exit code unchanged
+agent-eval gate result.json --html-out report.html --locale ko   # same report in Korean (default: en).
+#   Fixed at generation time, not a runtime toggle in the browser — `generate_html_from_result_file(rf,
+#   locale="ko")` post-processes the rendered English HTML through `reporting/report_ko.py::localize()`
+#   (destructive text-node substitution) and stamps `<html lang="ko">`. Has no effect without --html-out.
 agent-eval gate result.json --html-summary              # SPEC-044 REQ-7: also print a short Markdown block (verdict + path-to-green + the one next command) to stdout, for a PR body
 # note: if .aoo/targets.json exists (from `agent-eval target set`), `gate` auto-loads it as the thresholds
 #       unless --gate-thresholds / --tcr / --accuracy are given explicitly (P43) — there is no --target-file flag
