@@ -483,7 +483,7 @@ def _examples(check: dict[str, Any]) -> list[str]:
     return [str(x) for x in raw if x][:3]
 
 
-def check_texts(locale: str = "ko") -> dict[str, dict[str, str]]:
+def check_texts(locale: str = "en") -> dict[str, dict[str, str]]:
     """``{"title": {code: …}, "help": {code: …}}`` for the stored check codes the SDK owns
     (Gates A–G, ``numeric_grounding``, ``quote_grounding``, ``term_consistency``, ``slide_count``,
     ``sensitive_data``) —
@@ -501,7 +501,7 @@ def check_findings(
     titles: dict[str, str] | None = None,
     helps: dict[str, str] | None = None,
     skip: set[str] | frozenset[str] = frozenset(),
-    locale: str = "ko",
+    locale: str = "en",
 ) -> list[dict[str, Any]]:
     """The "what to check" items of a stored checks dict, in dict order — the same rule
     (:func:`check_status` is ``fail`` or ``warn``) for every view. SDK codes get the SDK's wording;
@@ -536,7 +536,7 @@ def check_findings(
     return out
 
 
-def reason_text(reason_code: str | None, locale: str = "ko") -> str | None:
+def reason_text(reason_code: str | None, locale: str = "en") -> str | None:
     """The wording for a ``measurement.reason_code`` (None when the SDK has none for it)."""
     if locale == "ko":
         return _REASONS.get(reason_code or "")

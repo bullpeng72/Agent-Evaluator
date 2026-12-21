@@ -438,7 +438,8 @@ def test_check_status_and_findings_on_stored_checks():
     ] == ["fail", "ok", "not_measured", "fail", "warn", "warn"]
     assert check_status("x") is None
     found = check_findings(
-        checks, titles={"lexicon_check": "사전에 없는 낱말"}, skip={"checker_crosscheck"}
+        checks, titles={"lexicon_check": "사전에 없는 낱말"}, skip={"checker_crosscheck"},
+        locale="ko",
     )
     assert [f["code"] for f in found] == [
         "A",

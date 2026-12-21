@@ -1360,7 +1360,12 @@ def cmd_gate(args: argparse.Namespace) -> int:
             exit_code = 75
             print(
                 f"\n{Y}{B}Verdict held for human review (exit 75):{R} "
-                f"{_v.get('undecided_reason') or 'the deploy call is borderline'}",
+                f"{_v.get('undecided_reason') or 'the deploy call is borderline'}\n"
+                f"{D}This is not a failure — a plain \"exit code != 0\" CI check will misread it "
+                f"as one. Branch on it explicitly, e.g.:\n"
+                f"  code=$?; "
+                f"[ \"$code\" -eq 75 ] && {{ echo HOLD: needs human review; exit 0; }}; "
+                f"[ \"$code\" -ne 0 ] && exit \"$code\"{R}",
                 file=sys.stderr,
             )
 

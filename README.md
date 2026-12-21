@@ -32,6 +32,18 @@ eval.save()                                        # results/quickeval.json + .h
 eval.gate(tcr=85, accuracy=70, hallucination=5)    # CI/CD gate — sys.exit(1) if unmet
 ```
 
+That's the whole SDK path — `save()` + `gate()` is enough for most projects. **What do you need next?**
+
+| You want to… | Start here |
+|---|---|
+| Just measure quality, look at the HTML report | You're done — open `results/quickeval.html` |
+| Fail a CI build when quality drops | `agent-eval gate result.json --tcr 85` → [`Docs/05_QUALITY_GATE.md`](https://github.com/bullpeng72/Agent-Evaluator/blob/HEAD/Docs/05_QUALITY_GATE.md) |
+| Block a risky tool call in real time (not just measure after the fact) | `agent-eval claude install` / `agent-eval opencode install` → "Real-time guardrail" below |
+| Coordinate a team's review/approval workflow around gate results | `agent-eval autopilot install` → [`Docs/15_AUTOPILOT.md`](https://github.com/bullpeng72/Agent-Evaluator/blob/HEAD/Docs/15_AUTOPILOT.md) |
+
+Everything else below (24 framework adapters, 58 metrics, RCA, A/B testing, SLOs…) is detail you can
+grow into — it's not required to get value from the first code block above.
+
 ---
 
 ## The 7 Harness Gates
