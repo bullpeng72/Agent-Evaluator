@@ -9,7 +9,7 @@
 
 **25 Native Trackers + 33 Harness Config = 58 metrics** across 3 layers (Foundation / Agentic / Hybrid).
 
-- **Version:** 1.3.4 | **Python:** 3.8+ | **License:** MIT | **Author:** Sungwoo Kim
+- **Version:** 1.5.1 | **Python:** 3.8+ | **License:** MIT | **Author:** Sungwoo Kim
 
 ---
 
@@ -78,6 +78,10 @@ agent-eval feedback export-preferences results/ --out prefs.jsonl    # SPEC-043 
 #   then carries `pending_production_candidates: N`. Nothing auto-promotes — accept is a human step.
 
 # CLI — SLOs / reference frame / closed improvement loop
+agent-eval status [--root DIR] [--json]        # one-screen summary of .aoo/{targets,reference,decisions,
+#   experiments,claims} via each command group's own loader — no new state, no new scoring. Harness
+#   Autopilot's own task/approval state is excluded (cli/main.py doesn't import that module directly,
+#   per its plugin-separation design) — use `agent-eval autopilot doctor` for that.
 agent-eval target set --gate A=0.85 --gate E=0.95 --tcr 90            # pin project SLOs in .aoo/targets.json (P43)
 agent-eval target show
 # once set: `agent-eval gate` uses them (unless --gate-thresholds given) and every "below target"
@@ -817,7 +821,7 @@ fault_injection (SPEC-043 REQ-5 — FaultInjectionConfig; sync/async wrappers on
 
 ## Testing
 
-**196 files, 5,725+ test functions** in `tests/`.
+**197 files, 5,795+ test functions** in `tests/`.
 
 ```bash
 pytest  # configured in pyproject.toml (testpaths, cov)

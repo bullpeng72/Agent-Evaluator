@@ -1,5 +1,35 @@
 # Changelog
 
+## v1.5.1 (2026-12-21) — a scoped target override, a Korean CLI report, and a hardened token estimator
+
+Found while reviewing a downstream platform's real usage of this SDK: a mixed-provider deployment needing
+a looser Gate D bar for a local model than a cloud one, a closed network breaking token counting outright,
+and no way to get a Korean HTML report without calling the Python API directly.
+
+- ✨ **Scoped target overrides** — `.aoo/targets.json` gains `overrides[]`: each entry patches the bar for one
+  `provider` or `pipeline_template_id` (`gates` deep-merged, everything else replaces).
+  `utils.targets.resolve_targets(targets, provider=, pipeline_template_id=)` flattens one run's effective
+  targets (base < provider < pipeline) into the same shape every existing reader already expected — no
+  other code needed to change. `agent-eval target set/show/clear --provider|--pipeline-template-id` and
+  `agent-eval gate --provider|--pipeline-template-id` wire it into the CLI.
+- 🐛 **A per-gate threshold of exactly `0.0` ("don't enforce this gate") was silently dropped** — the
+  existing range check (`0.0 < v <= 1.0`) treated it as unset rather than a deliberately permissive bar.
+- 🐛 **`estimate_tokens()` only caught `ImportError`** — on a closed network, tiktoken is importable but
+  raises on first use of an encoding (it fetches and caches its BPE rank table over HTTP), and that
+  exception propagated out of `TaskResult` creation itself instead of falling back to the heuristic.
+- ✨ **`agent-eval gate --html-out --locale {en,ko}`** — the CLI's HTML-report path
+  (`generate_html_from_result_file`) gets the same `locale=` option `generate_comprehensive_html_report`
+  already had; default stays English.
+- ✨ **`agent-eval status`** — one screen folding `.aoo/{targets,reference,decisions,experiments,claims}`
+  into a summary via each command group's own loader. **NO_COLOR** (https://no-color.org) now disables
+  ANSI color across the whole CLI, not just the handful of files that already checked it.
+- 🐛 **`findings.check_texts`/`check_findings`/`reason_text` defaulted to Korean**, inconsistent with the
+  rest of the module's English-default convention — fixed, with `--hold-on-undecided`'s exit-75 CI
+  guidance clarified alongside it.
+- 🔧 Cross-links between the eval-results dashboard (8765) and the Autopilot board (8766); the top-level
+  `--help` regrouped by role instead of one flat list.
+- ✅ 13 new tests.
+
 ## v1.5.0 (2026-12-09) — judge against the real request and its criteria, latency against history, did the code work, calibrate with people
 
 Measured on a production Korean work platform's pipeline (5 outputs): Gate A failed 4 of 5 and a good 15,000-character design document was scored "off topic" because a pipeline stage passed its role name as the request; Gate D was 0 for 4 of 5 (a fixed 10-minute target against 10–20 minute local-model stages); all 7 "term differs" warnings were false; and nobody could tell afterwards why a verdict was given.

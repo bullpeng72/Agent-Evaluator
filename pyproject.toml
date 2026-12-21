@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "agent-evaluator"
-version = "1.5.0"
+version = "1.5.1"
 description = "Production-ready evaluation framework for AI agents — 58 metrics (25 native + 33 Harness Config) across 7 evaluation gates: goal achievement, behavioral integrity, reliability, performance, security, multi-agent coordination, and observability"
 readme = {file = "README.md", content-type = "text/markdown"}
 requires-python = ">=3.8"
@@ -284,6 +284,7 @@ full = [
     "autogen-agentchat>=0.4.0,<1.0.0",
     "autogen-core>=0.4.0,<1.0.0",
     "dspy-ai>=2.0.0",
+    "pydantic-ai>=1.0.0,<3.0.0",
 ]
 dev = [
     "pytest>=7.0.0",

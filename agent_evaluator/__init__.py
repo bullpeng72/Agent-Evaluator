@@ -1,5 +1,5 @@
 """
-Agent Evaluator SDK v0.9.4
+Agent Evaluator SDK v1.5.1
 ===========================
 
 Production-ready evaluation framework for AI agents.
@@ -41,7 +41,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-__version__ = "1.5.0"
+__version__ = "1.5.1"
 __author__ = "Sungwoo Kim"
 
 # Exception hierarchy (경량 — 외부 의존성 없음)

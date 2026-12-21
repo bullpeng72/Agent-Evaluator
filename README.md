@@ -3,7 +3,7 @@
 [![PyPI version](https://img.shields.io/pypi/v/agent-evaluator.svg)](https://pypi.org/project/agent-evaluator/)
 [![Python Version](https://img.shields.io/badge/python-3.8%2B-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Version](https://img.shields.io/badge/version-1.5.0-brightgreen.svg)](https://github.com/bullpeng72/Agent-Evaluator)
+[![Version](https://img.shields.io/badge/version-1.5.1-brightgreen.svg)](https://github.com/bullpeng72/Agent-Evaluator)
 
 **Harness Engineering evaluation SDK that judges AI agent deployment readiness through 7 Gates.**
 
@@ -258,7 +258,7 @@ to do. Every category is additive and independent; combine as needed.
 | **5** | **Examples / full / dev** | `pip install "agent-evaluator[examples]"` | Everything needed to run `Evaluator_Examples/` with real (non-mock) DeepEval/Ragas/dashboard/Phoenix output. `[full]` = category 4's frameworks all at once (⚠️ 10+ min install); `[dev]` = contributor tooling |
 
 Single-feature extras that don't fit the 5 categories above: `[export]` (dashboard Parquet/Excel),
-`[wandb]`, `[mlflow]`. Full package-by-package breakdown: [`pyproject.toml`](https://github.com/bullpeng72/Agent-Evaluator/blob/HEAD/pyproject.toml).
+`[wandb]`, `[mlflow]`, `[semantic]` (`sentence-transformers`, for `PerformanceMonitor(use_semantic_hallucination=True)`). Full package-by-package breakdown: [`pyproject.toml`](https://github.com/bullpeng72/Agent-Evaluator/blob/HEAD/pyproject.toml).
 
 ---
 
@@ -268,14 +268,15 @@ Single-feature extras that don't fit the 5 categories above: `[export]` (dashboa
 |---------|-------------|
 | `agent-eval init` / `check` | Interactive API key setup / configuration status |
 | `agent-eval dashboard [dir]` | FastAPI dashboard web server |
-| `agent-eval gate <result.json>` | CI/CD quality gating (`--require-spec-coverage` exit 4 · `--hold-on-undecided` exit 75 · `--decision-log` · `--html-out` / `--html-summary`) |
+| `agent-eval gate <result.json>` | CI/CD quality gating (`--require-spec-coverage` exit 4 · `--hold-on-undecided` exit 75 · `--decision-log` · `--html-out`/`--html-summary`/`--locale ko` · `--provider`/`--pipeline-template-id` scoped targets) |
 | `agent-eval decisions list\|record` | Deploy-decision ledger — record who accepted / held / overrode / rejected a gate run, and why |
 | `agent-eval diagnose <result.json>` | Root-cause diagnosis for a Gate regression |
 | `agent-eval abtest <files...>` | Statistical A/B / N-way comparison |
 | `agent-eval trend <dir>` | Regression detection across sequential results |
 | `agent-eval dataset build\|promote\|health\|review-candidates` | Golden-dataset extraction / HITL promotion / coverage health / production-candidate review queue |
 | `agent-eval feedback export-preferences` | Export A/B preference rows (pairwise-judge / annotation / contrast-pair) to JSONL — export only |
-| `agent-eval target set\|show\|clear` | Pin project SLOs (`.aoo/targets.json`) — used by `gate` and the report's "below target" lines |
+| `agent-eval status [--root DIR] [--json]` | One-screen summary of `.aoo/{targets,reference,decisions,experiments,claims}` — start here before the commands below |
+| `agent-eval target set\|show\|clear` | Pin project SLOs (`.aoo/targets.json`), optionally scoped `--provider`/`--pipeline-template-id` — used by `gate` and the report's "below target" lines |
 | `agent-eval benchmark set\|show\|clear` | Pin an external reference distribution (`.aoo/reference.json`) for percentile + gap-to-frontier |
 | `agent-eval experiment register\|list\|score` | Register a Gate/field hypothesis, score predicted vs actual |
 | `agent-eval improve plan\|start\|verify\|patch\|apply-verify` | Closed loop: proposal → experiment → re-verify → outcome log (`apply-verify` applies in an isolated `git worktree`, never merges) |
@@ -317,13 +318,14 @@ agent_evaluator/
                       #   opencode, claude)
 
 Evaluator_Examples/   # 33 example files (ch01–ch33)
-tests/                # 5,780+ test functions
+tests/                # 5,795+ test functions
 ```
 
 ---
 
 ## Changelog
 
+- **v1.5.1** (2026-12-21) — Per-provider/pipeline target overrides in `.aoo/targets.json`; a `--locale` flag for `agent-eval gate --html-out`; `agent-eval status`; NO_COLOR support; fix: a blocked network no longer breaks token estimation.
 - **v1.5.0** (2026-12-09) — Judge against the real request and acceptance criteria; latency vs. history; did the code change work; calibration advice from people's verdicts; risk-first LLM judging; full Korean report.
 - **v1.4.1** (2026-12-09) — Fix: one Korean tokenizer per process (10x faster); registry safe under concurrent writers.
 - **v1.4.0** (2026-12-09) — Sensitive-data checks in Gate E; single-output report as JSON / fragment / Korean; independent judge model.
