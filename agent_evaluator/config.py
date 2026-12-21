@@ -291,7 +291,7 @@ def init_from_app(
             )
             if raise_on_missing:
                 raise ConfigurationError(msg)
-            if sys.stderr.isatty():
+            if sys.stderr.isatty() and os.environ.get("NO_COLOR") is None:
                 print(f"\033[33m⚠️  {msg}\033[0m", file=sys.stderr)
             else:
                 print(f"⚠️  {msg}", file=sys.stderr)

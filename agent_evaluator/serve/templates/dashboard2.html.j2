@@ -193,6 +193,7 @@ input[type=text],input[type=number]{background:var(--bg3);color:var(--text);bord
   <button class="btn" @click="window.open('/slides'+(selId?'?id='+selId:''),'_blank')" title="Open Presentation Slides">📊 Slide</button>
   <a class="btn" href="/api/docs" target="_blank">API</a>
   <a class="btn" href="/sdk-docs" target="_blank">SDK</a>
+  <a class="btn" href="http://localhost:8766/" target="_blank" title="Harness Autopilot board (port 8766, must be running separately)">🧭 Autopilot</a>
   <div class="sp"></div>
   {% if watch %}<span style="font-size:11px;color:var(--green);background:rgba(74,222,128,.1);padding:2px 8px;border-radius:99px;border:1px solid rgba(74,222,128,.3)">⚡ watch</span>
   <span id="ae-poll-dbg" style="font-size:10px;color:var(--text2);padding:2px 6px;border-radius:4px;background:rgba(128,128,128,.1)">poll: waiting</span>{% endif %}

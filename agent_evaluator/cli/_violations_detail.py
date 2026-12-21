@@ -22,7 +22,7 @@ import os
 import sys
 from pathlib import Path
 
-_USE_COLOR = sys.stdout.isatty()
+_USE_COLOR = sys.stdout.isatty() and os.environ.get("NO_COLOR") is None
 _G = "\033[32m" if _USE_COLOR else ""
 _R = "\033[0m" if _USE_COLOR else ""
 _D = "\033[2m" if _USE_COLOR else ""

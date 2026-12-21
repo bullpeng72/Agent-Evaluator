@@ -10,10 +10,11 @@ Currently one subcommand:
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
-_USE_COLOR = sys.stdout.isatty()
+_USE_COLOR = sys.stdout.isatty() and os.environ.get("NO_COLOR") is None
 _B = "\033[1m" if _USE_COLOR else ""
 _G = "\033[32m" if _USE_COLOR else ""
 _Y = "\033[33m" if _USE_COLOR else ""

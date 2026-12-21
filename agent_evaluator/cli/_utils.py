@@ -10,7 +10,14 @@ import sys
 
 
 def _supports_color() -> bool:
-    """터미널이 ANSI 색상을 지원하는지 확인한다."""
+    """터미널이 ANSI 색상을 지원하는지 확인한다.
+
+    ``NO_COLOR``(https://no-color.org — 값과 무관하게 설정만 돼 있으면 적용)가 가장 먼저
+    확인된다: 터미널이어도 사용자가 명시적으로 색을 끄고 싶을 수 있다(저시력, 특정 테마,
+    로그를 그대로 파싱하는 경우 등) — ``isatty()``만으로는 그 경우를 못 잡는다.
+    """
+    if os.environ.get("NO_COLOR") is not None:
+        return False
     if not hasattr(sys.stdout, "isatty"):
         return False
     if not sys.stdout.isatty():

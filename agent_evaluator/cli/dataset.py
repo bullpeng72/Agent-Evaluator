@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -17,7 +18,7 @@ from pathlib import Path
 # ---------------------------------------------------------------------------
 # ANSI helpers (main.py에서 직접 복사 불가 — 경량 재정의)
 # ---------------------------------------------------------------------------
-_USE_COLOR = sys.stdout.isatty()
+_USE_COLOR = sys.stdout.isatty() and os.environ.get("NO_COLOR") is None
 _B  = "\033[1m"  if _USE_COLOR else ""
 _G  = "\033[32m" if _USE_COLOR else ""
 _Y  = "\033[33m" if _USE_COLOR else ""

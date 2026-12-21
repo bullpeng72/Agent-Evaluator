@@ -10,9 +10,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 
-_USE_COLOR = sys.stdout.isatty()
+_USE_COLOR = sys.stdout.isatty() and os.environ.get("NO_COLOR") is None
 _G, _Y, _RD, _D, _B, _R = (
     ("\033[32m", "\033[33m", "\033[31m", "\033[2m", "\033[1m", "\033[0m")
     if _USE_COLOR else ("", "", "", "", "", "")

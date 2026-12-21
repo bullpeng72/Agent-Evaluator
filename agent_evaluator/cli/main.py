@@ -41,6 +41,7 @@ from agent_evaluator.cli.gate import cmd_gate
 from agent_evaluator.cli.improve import build_improve_subparser, cmd_improve
 from agent_evaluator.cli.monitor import build_monitor_subparser, cmd_monitor
 from agent_evaluator.cli.opencode import build_opencode_subparser, cmd_opencode
+from agent_evaluator.cli.status import build_status_subparser, cmd_status
 from agent_evaluator.cli.targets import build_target_subparser, cmd_target
 from agent_evaluator.cli.trend import build_trend_subparser, cmd_trend
 from agent_evaluator.config import (
@@ -801,6 +802,8 @@ def main() -> None:
             f"  {Y}monitor{R}      Start Arize Phoenix + OTLP span receiver (live monitoring)\n"
             "\n"
             f"  {D}SLOs & the closed improvement loop — all read/write .aoo/*.json{R}\n"
+            f"  {Y}status{R}       One-screen summary of everything in this group "
+            f"{D}(start here){R}\n"
             f"  {Y}target{R}       Set / show project SLOs (.aoo/targets.json)\n"
             f"  {Y}benchmark{R}    Set / show an external reference distribution\n"
             f"  {Y}experiment{R}   Register / list / score improvement hypotheses\n"
@@ -831,6 +834,7 @@ def main() -> None:
             f"  {G}agent-eval abtest results/v1.json results/v2.json --sequential{R}\n"
             f"  {G}agent-eval trend results/ --window 10 --fail-on-regression{R}\n"
             f"  {G}agent-eval dataset build --source results/ --max-cases 30{R}\n"
+            f"  {G}agent-eval status{R}\n"
             f"  {G}agent-eval target set --gate A=0.85 --tcr 90{R}\n"
             f"  {G}agent-eval improve plan results/v3.json --baseline results/v2.json{R}\n"
             f"  {G}agent-eval monitor --check{R}\n"
@@ -1483,6 +1487,9 @@ def main() -> None:
     # abtest subcommand
     build_abtest_subparser(sub)
 
+    # status subcommand — one-screen .aoo/ state summary
+    build_status_subparser(sub)
+
     # 플러그인 CLI 확장 (Harness Autopilot 등) — entry-points로 검색·등록
     plugin_handlers = _load_cli_plugins(sub)
 
@@ -1515,6 +1522,7 @@ def main() -> None:
         "benchmark": cmd_benchmark,
         "feedback":  cmd_feedback,
         "abtest":    cmd_abtest,
+        "status":    cmd_status,
         **plugin_handlers,
     }
 

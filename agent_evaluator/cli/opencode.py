@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import os
 import shutil
 import subprocess as subprocess  # re-export: tests monkeypatch opencode.subprocess.run directly
 import sys
@@ -27,7 +28,7 @@ if TYPE_CHECKING:
 # ---------------------------------------------------------------------------
 # ANSI helpers (main.py에서 직접 복사 불가 — 경량 재정의)
 # ---------------------------------------------------------------------------
-_USE_COLOR = sys.stdout.isatty()
+_USE_COLOR = sys.stdout.isatty() and os.environ.get("NO_COLOR") is None
 _B  = "\033[1m"  if _USE_COLOR else ""
 _G  = "\033[32m" if _USE_COLOR else ""
 _Y  = "\033[33m" if _USE_COLOR else ""

@@ -127,6 +127,8 @@ def _always_valid_p_value(theta_hat: float, variance: float, tau: float) -> floa
 def _ansi_support() -> bool:
     import os
     import sys
+    if os.environ.get("NO_COLOR") is not None:
+        return False
     return hasattr(sys.stdout, "isatty") and sys.stdout.isatty() and os.name != "nt"
 
 _USE_COLOR = _ansi_support()

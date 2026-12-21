@@ -842,7 +842,18 @@ def _nav(active: str) -> str:
         f'<a href="{href}" class="{"active" if key == active else ""}">{label}</a>'
         for key, href, label in _NAV_ITEMS
     )
-    return f'<div class="nav"><span class="brand">HARNESS AUTOPILOT</span>{links}</div>'
+    # 이 앱(8766)과 평가 결과 대시보드(server.py, 기본 8765)는 완전히 분리된 FastAPI 앱이라
+    # 서로를 가리키는 링크가 없었다 — 포트를 외워야 하는 문제. localhost 고정은 다른 호스트로
+    # 띄운 경우 틀리지만, 두 앱 모두 보통 같은 머신에서 띄우므로 최선의 기본 추정이다.
+    eval_dashboard_link = (
+        '<a href="http://localhost:8765/dashboard" target="_blank" '
+        'style="margin-left:auto" title="Agent Evaluator 평가 결과 대시보드 (포트 8765, '
+        '별도로 실행 중이어야 함)">평가 결과 ↗</a>'
+    )
+    return (
+        f'<div class="nav"><span class="brand">HARNESS AUTOPILOT</span>{links}'
+        f'{eval_dashboard_link}</div>'
+    )
 
 
 def _layout(active: str, title: str, body: str) -> str:
