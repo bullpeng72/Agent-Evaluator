@@ -253,3 +253,63 @@ def recommend_thresholds(
         out.append(item)
     return out
 
+
+# ---- v1.5.1 (SPEC-046): is a Gate's verdict trustworthy enough to use as evidence? ------------
+TRUST_KAPPA_MIN = 0.6
+TRUST_MIN_SAMPLES = 30
+
+
+def gate_trust(
+    report: dict[str, Any] | None,
+    kappa_min: float = TRUST_KAPPA_MIN,
+    min_samples: int = TRUST_MIN_SAMPLES,
+) -> dict[str, Any]:
+    """Which Gates agree with people often enough to trust as evidence.
+
+    Ported from a production platform's quarterly calibration check (field-tested
+    ``kappa_min``/``min_samples`` defaults) — too few judged outputs or an unmeasurable kappa is
+    "not yet decided" (``None``), never counted as untrustworthy.
+
+    Args:
+        report: A :func:`calibrate_gates` report, or one slice of :func:`calibrate_by_group`
+            (``["overall"]`` or ``["groups"][name]``) — anything with a ``"gates"`` dict of
+            ``{gate_id: {"n", "kappa", ...}}``.
+        kappa_min: The chance-corrected agreement a Gate needs to be trusted.
+        min_samples: Judged outputs needed before ``kappa`` is trusted at all.
+
+    Returns:
+        ``{"kappa_min", "min_samples", "gates": {gate_id: {"n", "kappa", "trusted"}},
+        "excluded": [...], "untested": [...], "overall_trusted": bool | None}`` — ``trusted`` is
+        ``True``/``False`` once there is enough evidence, else ``None``.
+
+    Raises:
+        ValueError: ``kappa_min`` outside ``[-1.0, 1.0]`` or ``min_samples < 1``.
+    """
+    if not -1.0 <= kappa_min <= 1.0:
+        raise ValueError("kappa_min must be between -1.0 and 1.0")
+    if min_samples < 1:
+        raise ValueError("min_samples must be at least 1")
+    gates = (report or {}).get("gates") if isinstance(report, dict) else None
+    gates = gates if isinstance(gates, dict) else {}
+
+    def _judge(g: Any) -> tuple[int, float | None, bool | None]:
+        n = int((g or {}).get("n") or 0)
+        kappa = (g or {}).get("kappa")
+        kappa = float(kappa) if isinstance(kappa, (int, float)) else None
+        trusted = None if n < min_samples or kappa is None else kappa >= kappa_min
+        return n, kappa, trusted
+
+    out = {}
+    for gid, g in gates.items():
+        n, kappa, trusted = _judge(g)
+        out[gid] = {"n": n, "kappa": kappa, "trusted": trusted}
+    overall_trusted = _judge(gates.get("overall"))[2] if "overall" in gates else None
+    return {
+        "kappa_min": kappa_min,
+        "min_samples": min_samples,
+        "gates": out,
+        "excluded": sorted(gid for gid, g in out.items() if g["trusted"] is False),
+        "untested": sorted(gid for gid, g in out.items() if g["trusted"] is None),
+        "overall_trusted": overall_trusted,
+    }
+

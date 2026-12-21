@@ -321,8 +321,8 @@ def _try_load_kiwi():
         return _KIWI_SHARED
     except ImportError:
         logger.warning(
-            "use_korean_tokenizer=True but kiwipiepy is not installed. "
-            "Falling back to whitespace tokenization. "
+            "kiwipiepy is not installed — falling back to whitespace tokenization "
+            "(or skipping a kiwipiepy-only check). "
             "Install: pip install \"agent-evaluator[korean]\""
         )
         return None
