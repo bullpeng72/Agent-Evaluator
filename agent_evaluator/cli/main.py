@@ -1190,6 +1190,22 @@ def main() -> None:
             "+ the one next command — for a PR body."
         ),
     )
+    _gate_scope = gate_p.add_mutually_exclusive_group()
+    _gate_scope.add_argument(
+        "--provider", metavar="NAME",
+        help=(
+            "Resolve .aoo/targets.json against this model provider's override "
+            "(agent-eval target set --provider NAME ...) instead of the base targets."
+        ),
+    )
+    _gate_scope.add_argument(
+        "--pipeline-template-id", metavar="ID", dest="pipeline_template_id",
+        help=(
+            "Resolve .aoo/targets.json against this pipeline template's override "
+            "(agent-eval target set --pipeline-template-id ID ...) instead of the "
+            "base targets."
+        ),
+    )
 
     # decisions subcommand (SPEC-043 REQ-3 — deploy-decision ledger)
     dec_p = sub.add_parser(

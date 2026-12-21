@@ -1047,9 +1047,14 @@ def cmd_gate(args: argparse.Namespace) -> int:
     # ── 사용자 목표(.aoo/targets.json) 자동 적용 (SPEC-041 P43) ──────────────
     # 명시적으로 준 인수가 이긴다; 안 준 것만 targets에서 채운다.
     try:
-        from agent_evaluator.utils.targets import load_targets
+        from agent_evaluator.utils.targets import load_targets, resolve_targets
 
-        _tg = load_targets(getattr(args, "targets_path", None) or ".aoo/targets.json")
+        _tg_raw = load_targets(getattr(args, "targets_path", None) or ".aoo/targets.json")
+        _tg = resolve_targets(
+            _tg_raw,
+            provider=getattr(args, "provider", None),
+            pipeline_template_id=getattr(args, "pipeline_template_id", None),
+        )
     except Exception:  # pragma: no cover - defensive
         _tg = None
     try:

@@ -78,6 +78,20 @@ agent-eval target set --gate A=0.85 --gate E=0.95 --tcr 90            # pin proj
 agent-eval target show
 # once set: `agent-eval gate` uses them (unless --gate-thresholds given) and every "below target"
 # line in the report / insights measures against your bar, not 0.7
+agent-eval target set --gate D=0.0 --gate-default 0.6 --provider ollama     # scoped override: a local
+#   model's Gate D (performance) bar can be looser than the project default, instead of one project-wide
+#   bar for every provider/pipeline. Stored in targets.json's `overrides[]`, matched by exactly one of
+#   `provider` / `pipeline-template-id` per entry; `gates` deep-merges, everything else replaces.
+agent-eval target set --gate D=0.5 --pipeline-template-id 3
+agent-eval target show --provider ollama           # prints the *flattened* view for that scope
+#   (base < provider override < pipeline override — pipeline wins when both match a scope)
+agent-eval target clear --provider ollama          # removes just that one override, not the whole file
+agent-eval gate result.json --provider ollama      # resolves .aoo/targets.json against that scope before
+#   auto-applying it — everything downstream (--gate-thresholds auto-fill, insights, narrative) sees the
+#   flattened dict, unchanged from before overrides existed. --pipeline-template-id ID is the sibling flag
+#   (mutually exclusive with --provider on one `gate` call — a pipeline run resolves one scope dimension).
+# `utils/targets.py::resolve_targets(targets, provider=, pipeline_template_id=)` is the library entry point —
+# call it once on whatever `load_targets()` returned and pass its result anywhere the old unscoped dict went.
 agent-eval benchmark set --tcr 78 --gate A=0.75 --label support-rag   # pin an external reference distribution in .aoo/reference.json (P53)
 agent-eval benchmark set --from-results results/                      # build TCR + per-gate percentile distributions from a dir of result JSONs
 agent-eval benchmark show

@@ -10,9 +10,11 @@ import json
 
 from agent_evaluator.reporting.insights import build_insights
 from agent_evaluator.utils.targets import (
+    clear_target_override,
     gate_target,
     is_user_defined,
     load_targets,
+    resolve_targets,
     save_targets,
 )
 
@@ -45,6 +47,95 @@ def test_gate_target_precedence():
     assert gate_target(None, "A") == 0.7       # SDK default
     assert gate_target({}, "A", 0.7) == 0.7
     assert is_user_defined(t) and not is_user_defined(None) and not is_user_defined({})
+
+
+def test_gate_zero_threshold_is_not_dropped(tmp_path):
+    """0.0 is a meaningful bar ('don't enforce this gate') — not falsy/unset."""
+    p = tmp_path / "targets.json"
+    save_targets({"gates": {"D": 0.0}}, p)
+    t = load_targets(p)
+    assert t is not None and t["gates"] == {"D": 0.0}
+    assert gate_target(t, "D") == 0.0
+
+
+# ---- provider / pipeline_template_id overrides ---------------------------------
+
+def test_provider_override_merges_over_base(tmp_path):
+    p = tmp_path / "targets.json"
+    save_targets({"gate_default": 0.75, "gates": {"A": 0.85, "E": 0.95}, "tcr_pct": 90}, p)
+    save_targets({"gates": {"D": 0.0}, "gate_default": 0.6}, p, provider="ollama")
+
+    raw = load_targets(p)
+    assert raw is not None
+    assert raw["overrides"] == [
+        {"provider": "ollama", "gate_default": 0.6, "gates": {"D": 0.0}},
+    ]
+
+    base = resolve_targets(raw)
+    assert base is not None and "overrides" not in base
+    assert gate_target(base, "D") == 0.75  # unaffected — falls to base gate_default
+
+    scoped = resolve_targets(raw, provider="ollama")
+    assert scoped is not None
+    assert gate_target(scoped, "D") == 0.0       # provider override applied
+    assert gate_target(scoped, "A") == 0.85       # base field still inherited
+    assert scoped["gate_default"] == 0.6
+
+
+def test_pipeline_override_wins_over_provider_when_both_match(tmp_path):
+    p = tmp_path / "targets.json"
+    save_targets({"gate_default": 0.75, "gates": {"A": 0.85}}, p)
+    save_targets({"gates": {"D": 0.0}, "gate_default": 0.6}, p, provider="ollama")
+    save_targets({"gates": {"D": 0.5}}, p, pipeline_template_id=3)
+
+    raw = load_targets(p)
+    both = resolve_targets(raw, provider="ollama", pipeline_template_id=3)
+    assert both is not None
+    assert gate_target(both, "D") == 0.5          # pipeline overrides provider's D
+    assert both["gate_default"] == 0.6            # provider's gate_default still stands
+
+    pipeline_only = resolve_targets(raw, pipeline_template_id=3)
+    assert pipeline_only is not None
+    assert gate_target(pipeline_only, "D") == 0.5
+    assert pipeline_only["gate_default"] == 0.75  # provider override not applied
+
+
+def test_second_save_to_same_scope_merges_not_duplicates(tmp_path):
+    p = tmp_path / "targets.json"
+    save_targets({"gates": {"D": 0.0}}, p, provider="ollama")
+    save_targets({"tcr_pct": 70}, p, provider="ollama")
+    raw = load_targets(p)
+    assert raw is not None
+    assert len(raw["overrides"]) == 1
+    assert raw["overrides"][0] == {"provider": "ollama", "gates": {"D": 0.0}, "tcr_pct": 70.0}
+
+
+def test_clear_target_override_removes_only_that_scope(tmp_path):
+    p = tmp_path / "targets.json"
+    save_targets({"gates": {"D": 0.0}}, p, provider="ollama")
+    save_targets({"gates": {"D": 0.5}}, p, pipeline_template_id=3)
+
+    after = clear_target_override(p, provider="ollama")
+    assert [o.get("provider") for o in after["overrides"]] == [None]
+    assert after["overrides"][0]["pipeline_template_id"] == "3"
+
+    # clearing the last override drops the key entirely rather than leaving []
+    after2 = clear_target_override(p, pipeline_template_id=3)
+    assert "overrides" not in after2
+
+
+def test_save_targets_rejects_both_scope_dimensions(tmp_path):
+    p = tmp_path / "targets.json"
+    try:
+        save_targets({"gates": {"D": 0.0}}, p, provider="ollama", pipeline_template_id=3)
+        assert False, "expected ValueError"
+    except ValueError:
+        pass
+
+
+def test_resolve_targets_passthrough_when_no_overrides_or_targets():
+    assert resolve_targets(None) is None
+    assert resolve_targets({"gate_default": 0.8}) == {"gate_default": 0.8}
 
 
 def test_load_missing_or_bad(tmp_path):
