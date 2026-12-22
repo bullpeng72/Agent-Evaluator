@@ -164,17 +164,20 @@ sdk = [
 # 카테고리 3: 실시간 가드레일 — OpenCode + MCP 연동
 # ────────────────────────────────────────────────────────────────────────────
 
-# search_violations + recommend_fix MCP 서버 2종 (SPEC-024 REQ-4 · v1.0.0 recommend_fix 추가,
-# 빠름 ~1개 패키지) — agent_evaluator/integrations/violation_search_mcp.py,
-# recommend_fix_mcp.py 에서 사용. 둘 다 mcp.server.fastmcp.FastMCP를 함수 내부에서 지연
-# import하므로, 이 extra 없이도 두 함수의 로직 자체(search_violations()/추천 조회, agent-eval
-# diagnose·ch28_rca_diagnosis.py가 직접 호출하는 경로)는 base install만으로 이미 동작한다 —
-# 이 extra는 OpenCode 등 MCP 클라이언트가 이 둘을 "도구"로 자율 호출하는 경로만 켠다.
-# 등록: agent-eval opencode install --with-violation-search / --with-recommend-fix (권장)
+# search_violations + recommend_fix + ask_insights MCP 서버 3종 (SPEC-024 REQ-4 · v1.0.0
+# recommend_fix 추가, 빠름 ~1개 패키지) — agent_evaluator/integrations/violation_search_mcp.py,
+# recommend_fix_mcp.py, ask_insights_mcp.py 에서 사용. 셋 다 mcp.server.fastmcp.FastMCP를 함수
+# 내부에서 지연 import하므로, 이 extra 없이도 각 모듈의 로직 자체(search_violations()/추천 조회,
+# agent-eval diagnose·ch28_rca_diagnosis.py가 직접 호출하는 경로)는 base install만으로 이미
+# 동작한다 — 이 extra는 OpenCode 등 MCP 클라이언트가 이들을 "도구"로 자율 호출하는 경로만 켠다.
+# 등록: agent-eval opencode install --with-violation-search / --with-recommend-fix / --with-ask-insights (권장)
 # 수동 등록: opencode mcp add agent-evaluator-violations -- python -m agent_evaluator.integrations.violation_search_mcp
 # 참고: opencode CLI 자체(Node/Bun)는 이 extra 범위 밖 — 별도로 설치 필요
+# mcp 2.0.0에서 FastMCP가 MCPServer로 개명되고 import 경로가 바뀌어(mcp.server.fastmcp가 사라짐),
+# 상한 없는 ">=1.0.0"은 최신 pip install에서 mcp 2.x를 끌어와 세 서버 모두
+# "No module named 'mcp.server.fastmcp'"로 기동 즉시 죽는다 — <2.0.0으로 고정.
 mcp = [
-    "mcp>=1.0.0",
+    "mcp>=1.0.0,<2.0.0",
 ]
 
 # ────────────────────────────────────────────────────────────────────────────

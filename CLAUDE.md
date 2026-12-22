@@ -827,6 +827,7 @@ response_guard (SPEC-053 — ResponseGuardConfig; a live response-content guardr
 | `[crewai,autogen]` pydantic conflict | 🟡 | silently downgrades to pydantic 2.11.x |
 | `arize-phoenix` (Python-scoped pin) | ✅ | `[otel]`/`[sdk]`/`[examples]`/`[full]`. **3.12+**: `>=15.4.0,<21.0.0` (admits v20; with `openai<3.0.0` the resolver lands on 20.3.x; v20's inferences/embeddings/UMAP removal doesn't touch the SDK's OTLP/annotation surface). **3.10/3.11**: `>=15.4.0,<19.0.0` — phoenix 19.11+/20.x's `phoenix.trace.dsl.filter._FilterBindings` uses a `MappingProxyType({})` frozen-dataclass default that CPython <3.12 rejects at import, crashing the Phoenix server / `agent-eval monitor`. **3.8/3.9**: line drops (needs `arize-phoenix-otel`, Python ≥3.10); only `opentelemetry-*` install — SDK code imports `opentelemetry.*`, never `phoenix`, so `setup_otel()` + remote/Docker Phoenix + other OTLP backends still work. |
 | `AnswerRelevancy` embeddings | 🟡 | auto-configured only with an OpenAI key |
+| `mcp` (the `[mcp]` extra) | ✅ | pinned `>=1.0.0,<2.0.0`. mcp 2.0.0 renamed `FastMCP` to `MCPServer` and moved `mcp.server.fastmcp` — the 3 stdio servers (`violation_search_mcp.py`/`recommend_fix_mcp.py`/`ask_insights_mcp.py`) all do `from mcp.server.fastmcp import FastMCP` and crash on startup under mcp 2.x with "No module named 'mcp.server.fastmcp'" (that module is itself a deliberate migration-shim `mcp` ships, not an agent-evaluator error path). Found 2026-12-22 by a clean `pip install ".[examples,mcp]"` into a fresh venv. |
 
 ---
 
