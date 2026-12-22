@@ -306,6 +306,69 @@ def _build_pairwise_user_message(
 
 
 # ---------------------------------------------------------------------------
+# SPEC-052: trajectory (tool-call sequence) judge prompt builder — the whole
+# sequence is judged in ONE call, not one call per step.
+# ---------------------------------------------------------------------------
+
+_TRAJECTORY_SYSTEM_PROMPT = (
+    "You are an impartial evaluator reviewing an AI agent's full trajectory — the "
+    "sequence of tool calls it made en route to its final response. Judge whether "
+    "each step was a sensible, necessary decision given the question and the steps "
+    "before it (not just whether the final response is correct).\n\n"
+    "Return ONLY valid JSON with this exact structure:\n"
+    "{\n"
+    '  "trajectory_quality": <0-5>,\n'
+    '  "flagged_steps": [{"step_index": <int>, "reasoning": "<why this step was a problem>"}],\n'
+    '  "reasoning": "<one sentence overall summary>"\n'
+    "}\n"
+    "flagged_steps may be an empty list when every step was reasonable."
+)
+
+
+def _extract_trajectory_step(call: Any, index: int) -> dict[str, Any]:
+    """One human-readable ``{step_index, tool_name, params, result, success}`` out of
+    a ``TaskResult.tool_calls``-shaped entry — same key priority as
+    ``ToolCallAnalyzer.analyze_execution`` (``tool_name``/``tool``/``name``,
+    ``parameters``/``args``, ``result``/``output``)."""
+    if not isinstance(call, dict):
+        return {
+            "step_index": index, "tool_name": str(call),
+            "params": None, "result": None, "success": True,
+        }
+    name = call.get("tool_name") or call.get("tool") or call.get("name") or "unknown"
+    params = call.get("parameters") if call.get("parameters") is not None else call.get("args")
+    result = call.get("result") if call.get("result") is not None else call.get("output")
+    return {
+        "step_index": index, "tool_name": name, "params": params,
+        "result": result, "success": call.get("success", True),
+    }
+
+
+def _build_trajectory_user_message(
+    question: str,
+    tool_calls: list[Any],
+    final_response: str,
+    context: str | None = None,
+    max_context_chars: int = 4000,
+) -> str:
+    parts = [f"QUESTION:\n{question}"]
+    if context:
+        parts.append(f"\nCONTEXT:\n{context[:max_context_chars]}")
+    lines = []
+    for i, call in enumerate(tool_calls):
+        step = _extract_trajectory_step(call, i)
+        lines.append(
+            f"[step {step['step_index']}] tool={step['tool_name']} "
+            f"success={step['success']} params={step['params']!r} "
+            f"result={str(step['result'])[:500]!r}"
+        )
+    serialized = "\n".join(lines)[:max_context_chars]
+    parts.append(f"\nTOOL-CALL TRAJECTORY:\n{serialized}")
+    parts.append(f"\nFINAL RESPONSE:\n{final_response}")
+    return "\n".join(parts)
+
+
+# ---------------------------------------------------------------------------
 # SPEC-006 REQ-2: provider rate-limit(429) 예외 판별
 # ---------------------------------------------------------------------------
 
@@ -459,6 +522,10 @@ class LLMJudge:
         # SPEC-025 REQ-4: pairwise(A/B) 비교 결과 이력 — self.results(절대 스코어링)와는
         # 별개 목적이라 get_summary()의 절대 스코어 집계를 오염시키지 않도록 분리한다.
         self.pairwise_results: list[dict[str, Any]] = []
+
+        # SPEC-052: judge_trajectory() 호출 이력 — 동일한 분리 원칙(절대 스코어링과
+        # 섞이지 않도록 별도 리스트).
+        self.trajectory_results: list[dict[str, Any]] = []
 
         # SPEC-006 REQ-1: 동시 judge 호출 수 상한 — asyncio.Semaphore는 실행 중인
         # 이벤트 루프에 바인딩되므로 __init__(루프 없음) 시점에는 생성하지 않고
@@ -798,6 +865,97 @@ class LLMJudge:
             "cost_usd": combined_cost,
         }
 
+    def judge_trajectory(
+        self,
+        task_id: str,
+        question: str,
+        tool_calls: list[Any] | None,
+        final_response: str,
+        context: str | None = None,
+        force: bool = False,
+    ) -> dict[str, Any]:
+        """SPEC-052: judge the agent's full tool-call *trajectory* — not just its
+        final response — in a single LLM call.
+
+        Unlike :meth:`judge`, which only sees ``question``/``response``/``context``,
+        this asks whether each intermediate step (tool choice, arguments, result) was
+        a sensible decision given the steps before it. The whole sequence is judged
+        in ONE call (not one call per step) to keep cost bounded.
+
+        Args:
+            task_id: Unique task identifier.
+            question: The original user question / prompt.
+            tool_calls: Same shape as ``TaskResult.tool_calls`` — a list of dicts
+                (or plain tool-name strings). Empty/``None`` skips the call entirely
+                (there is no trajectory to judge).
+            final_response: The agent's final response.
+            context: Optional retrieved context (RAG).
+            force: Judge regardless of ``sample_rate`` (the daily budget still applies).
+
+        Returns:
+            Dict with keys:
+              - ``task_id``
+              - ``scores``: ``{trajectory_quality: float 0-5}``
+              - ``flagged_steps``: ``[{step_index, reasoning}, ...]``
+              - ``reasoning``: one-sentence overall summary
+              - ``model``, ``cost_usd``
+              - ``skipped``: ``True`` if there were no tool_calls, sampling skipped
+                this task, or the daily budget was exhausted
+              - ``error``: set on an API/parse failure (``scores`` will be ``None``)
+
+        Example::
+            judge = LLMJudge(model="claude-haiku-4-5-20251001")
+            result = judge.judge_trajectory(
+                "t1", question="...",
+                tool_calls=[{"name": "search", "parameters": {"q": "..."},
+                             "result": "...", "success": True}],
+                final_response="...",
+            )
+            print(result["scores"]["trajectory_quality"])  # 0-5
+        """
+        if not tool_calls:
+            return {"task_id": task_id, "skipped": True, "reason": "no_tool_calls"}
+
+        if self._disabled_reason is not None:
+            return {"task_id": task_id, "skipped": True, "reason": self._disabled_reason}
+
+        if not force and self._rng.random() > self.sample_rate:
+            return {"task_id": task_id, "skipped": True}
+
+        if not self._check_budget():
+            warnings.warn(
+                f"LLMJudge: daily budget of ${self.budget_per_day:.2f} reached. "
+                "Skipping trajectory judge call.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+            return {"task_id": task_id, "skipped": True, "reason": "budget_exceeded"}
+
+        result = self._call_judge_trajectory(task_id, question, tool_calls, final_response, context)
+
+        self.trajectory_results.append({
+            **result,
+            "question": question,
+            "tool_calls": tool_calls,
+            "final_response": final_response,
+        })
+
+        if result.get("error"):
+            self._consecutive_errors += 1
+            if self._consecutive_errors >= self._max_consecutive_errors:
+                self._disabled_reason = f"auto_disabled_after_{self._consecutive_errors}_errors"
+                warnings.warn(
+                    f"LLMJudge: auto-disabled after {self._consecutive_errors} consecutive errors. "
+                    f"Last error: {result['error']!r}. "
+                    "Check the API key / network, or call judge.reset_errors() to re-enable.",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
+        else:
+            self._consecutive_errors = 0
+
+        return result
+
     def _get_semaphore(self) -> asyncio.Semaphore:
         """(SPEC-006 REQ-1) 현재 실행 중인 이벤트 루프에 바인딩된 세마포어를 반환한다.
 
@@ -1134,6 +1292,41 @@ class LLMJudge:
                 "cost_usd": 0.0,
             }
 
+    def _call_judge_trajectory(
+        self,
+        task_id: str,
+        question: str,
+        tool_calls: list[Any],
+        final_response: str,
+        context: str | None,
+        *,
+        _model: str | None = None,
+    ) -> dict[str, Any]:
+        """SPEC-052: ``_call_judge()``와 동일한 원칙 — provider 이름으로 분기한다."""
+        model = _model or self.model
+        provider = self._provider_for(model)
+        if provider == "anthropic":
+            return self._call_claude_trajectory(
+                task_id, question, tool_calls, final_response, context, _model=model,
+            )
+        elif provider == "openai":
+            return self._call_openai_trajectory(
+                task_id, question, tool_calls, final_response, context, _model=model,
+            )
+        elif provider is not None:
+            return self._call_generic_trajectory(
+                task_id, question, tool_calls, final_response, context, provider, model,
+            )
+        else:
+            return {
+                "task_id": task_id,
+                "skipped": False,
+                "error": _unsupported_model_message(model),
+                "scores": None,
+                "model": model,
+                "cost_usd": 0.0,
+            }
+
     # ------------------------------------------------------------------
     # v1.2 — local / OpenAI-compatible / host-supplied judge transport
     # ------------------------------------------------------------------
@@ -1292,6 +1485,27 @@ class LLMJudge:
             cost = self._estimate_cost(in_tok, out_tok, _MODEL_PRICING.get(model, _DEFAULT_PRICING))
         return self._parse_pairwise_response(raw, cost, model=model, model_snapshot=snapshot)
 
+    def _call_generic_trajectory(
+        self, task_id: str, question: str, tool_calls: list[Any], final_response: str,
+        context: str | None, provider: str, model: str,
+    ) -> dict[str, Any]:
+        user_msg = _build_trajectory_user_message(
+            question, tool_calls, final_response, context, self.max_context_chars,
+        )
+        try:
+            raw, in_tok, out_tok, cost, snapshot = self._complete(
+                provider, _TRAJECTORY_SYSTEM_PROMPT, user_msg, model,
+            )
+        except Exception as e:  # noqa: BLE001
+            logger.warning("LLMJudge %s trajectory call failed for %s: %s", provider, task_id, e)
+            return {"task_id": task_id, "skipped": False, "error": str(e), "scores": None,
+                    "model": model, "cost_usd": 0.0}
+        if cost is None:
+            cost = self._estimate_cost(in_tok, out_tok, _MODEL_PRICING.get(model, _DEFAULT_PRICING))
+        return self._parse_trajectory_response(
+            task_id, raw, cost, model=model, model_snapshot=snapshot,
+        )
+
     def _parse_pairwise_response(
         self,
         raw_text: str,
@@ -1329,6 +1543,64 @@ class LLMJudge:
                 "skipped": False,
                 "error": f"parse_error: {e}",
                 "winner": None,
+                "model": model or self.model,
+                "model_snapshot": model_snapshot or model or self.model,
+                "cost_usd": cost,
+            }
+
+    def _parse_trajectory_response(
+        self,
+        task_id: str,
+        raw_text: str,
+        cost: float,
+        model: str | None = None,
+        model_snapshot: str | None = None,
+    ) -> dict[str, Any]:
+        """SPEC-052: trajectory judge 응답에서 trajectory_quality/flagged_steps를 파싱한다."""
+        try:
+            text = raw_text.strip()
+            if text.startswith("```"):
+                text = text.split("```")[1]
+                if text.startswith("json"):
+                    text = text[4:]
+            data = json.loads(text.strip())
+
+            quality = max(0.0, min(5.0, float(data.get("trajectory_quality", 0))))
+
+            flagged_raw = data.get("flagged_steps") or []
+            flagged: list[dict[str, Any]] = []
+            if isinstance(flagged_raw, list):
+                for item in flagged_raw:
+                    if not isinstance(item, dict):
+                        continue
+                    _raw_idx = item.get("step_index")
+                    if _raw_idx is None:
+                        continue
+                    try:
+                        idx = int(_raw_idx)
+                    except (TypeError, ValueError):
+                        continue
+                    flagged.append({"step_index": idx, "reasoning": str(item.get("reasoning", ""))})
+
+            return {
+                "task_id": task_id,
+                "skipped": False,
+                "scores": {"trajectory_quality": quality},
+                "flagged_steps": flagged,
+                "reasoning": data.get("reasoning", ""),
+                "model": model or self.model,
+                "model_snapshot": model_snapshot or model or self.model,
+                "cost_usd": cost,
+            }
+        except (json.JSONDecodeError, KeyError, ValueError, TypeError) as e:
+            logger.warning(
+                "LLMJudge: failed to parse trajectory response: %s | raw=%r", e, raw_text[:200],
+            )
+            return {
+                "task_id": task_id,
+                "skipped": False,
+                "error": f"parse_error: {e}",
+                "scores": None,
                 "model": model or self.model,
                 "model_snapshot": model_snapshot or model or self.model,
                 "cost_usd": cost,
@@ -1586,6 +1858,74 @@ class LLMJudge:
                 "cost_usd": 0.0,
             }
 
+    def _call_claude_trajectory(
+        self,
+        task_id: str,
+        question: str,
+        tool_calls: list[Any],
+        final_response: str,
+        context: str | None,
+        *,
+        _model: str | None = None,
+    ) -> dict[str, Any]:
+        """SPEC-052: ``_call_claude()``와 동일한 구조 — trajectory 프롬프트만 다르다."""
+        model = _model or self.model
+        try:
+            import anthropic
+        except ImportError:
+            return {
+                "task_id": task_id,
+                "skipped": False,
+                "error": "anthropic library not installed. Run: pip install anthropic",
+                "scores": None,
+                "model": model,
+                "cost_usd": 0.0,
+            }
+
+        api_key = os.getenv("ANTHROPIC_API_KEY")
+        if not api_key:
+            return {
+                "task_id": task_id,
+                "skipped": False,
+                "error": "ANTHROPIC_API_KEY not set",
+                "scores": None,
+                "model": model,
+                "cost_usd": 0.0,
+            }
+
+        try:
+            client = anthropic.Anthropic(api_key=api_key)
+            user_msg = _build_trajectory_user_message(
+                question, tool_calls, final_response, context, self.max_context_chars,
+            )
+            pricing = _MODEL_PRICING.get(model, _DEFAULT_PRICING)
+
+            msg = self._call_with_retry(lambda: client.messages.create(
+                model=model,
+                max_tokens=512,
+                system=_TRAJECTORY_SYSTEM_PROMPT,
+                messages=[{"role": "user", "content": user_msg}],
+            ))
+
+            raw = msg.content[0].text if msg.content else ""
+            in_tok = msg.usage.input_tokens if hasattr(msg, "usage") else 500
+            out_tok = msg.usage.output_tokens if hasattr(msg, "usage") else 100
+            cost = self._estimate_cost(in_tok, out_tok, pricing)
+            return self._parse_trajectory_response(
+                task_id, raw, cost, model=model, model_snapshot=getattr(msg, "model", None),
+            )
+
+        except Exception as e:
+            logger.warning("LLMJudge Claude trajectory call failed for %s: %s", task_id, e)
+            return {
+                "task_id": task_id,
+                "skipped": False,
+                "error": str(e),
+                "scores": None,
+                "model": model,
+                "cost_usd": 0.0,
+            }
+
     def _call_openai(
         self,
         task_id: str,
@@ -1729,6 +2069,77 @@ class LLMJudge:
                 "skipped": False,
                 "error": str(e),
                 "winner": None,
+                "model": model,
+                "cost_usd": 0.0,
+            }
+
+    def _call_openai_trajectory(
+        self,
+        task_id: str,
+        question: str,
+        tool_calls: list[Any],
+        final_response: str,
+        context: str | None,
+        *,
+        _model: str | None = None,
+    ) -> dict[str, Any]:
+        """SPEC-052: ``_call_openai()``와 동일한 구조 — trajectory 프롬프트만 다르다."""
+        model = _model or self.model
+        try:
+            import openai
+        except ImportError:
+            return {
+                "task_id": task_id,
+                "skipped": False,
+                "error": "openai library not installed. Run: pip install openai",
+                "scores": None,
+                "model": model,
+                "cost_usd": 0.0,
+            }
+
+        api_key = os.getenv("OPENAI_API_KEY")
+        if not api_key:
+            return {
+                "task_id": task_id,
+                "skipped": False,
+                "error": "OPENAI_API_KEY not set",
+                "scores": None,
+                "model": model,
+                "cost_usd": 0.0,
+            }
+
+        try:
+            client = openai.OpenAI(api_key=api_key)
+            user_msg = _build_trajectory_user_message(
+                question, tool_calls, final_response, context, self.max_context_chars,
+            )
+            pricing = _MODEL_PRICING.get(model, _DEFAULT_PRICING)
+
+            completion = self._call_with_retry(lambda: client.chat.completions.create(
+                model=model,
+                max_completion_tokens=8192,
+                messages=[
+                    {"role": "system", "content": _TRAJECTORY_SYSTEM_PROMPT},
+                    {"role": "user", "content": user_msg},
+                ],
+            ))
+
+            raw = completion.choices[0].message.content or ""
+            usage = completion.usage
+            in_tok = usage.prompt_tokens if usage else 500
+            out_tok = usage.completion_tokens if usage else 100
+            cost = self._estimate_cost(in_tok, out_tok, pricing)
+            return self._parse_trajectory_response(
+                task_id, raw, cost, model=model, model_snapshot=getattr(completion, "model", None),
+            )
+
+        except Exception as e:
+            logger.warning("LLMJudge OpenAI trajectory call failed for %s: %s", task_id, e)
+            return {
+                "task_id": task_id,
+                "skipped": False,
+                "error": str(e),
+                "scores": None,
                 "model": model,
                 "cost_usd": 0.0,
             }

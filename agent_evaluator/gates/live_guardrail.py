@@ -48,6 +48,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from agent_evaluator.core.trackers.security import (
+    OutputLeakageDetector,
     PrivilegeEscalationDetector,
     ToolAuthorizationTracker,
     ToolChainAttackDetector,
@@ -72,6 +73,7 @@ from agent_evaluator.gates.gate_b_behavioral.configs import (
     ScopeConfig,
     ToolParameterSafetyConfig,
 )
+from agent_evaluator.gates.gate_e_security.evaluators import _PII_PATTERNS
 from agent_evaluator.gates.team_concurrency import (
     TeamConcurrencyConfig,
     _load_shared_files,
@@ -80,6 +82,7 @@ from agent_evaluator.gates.team_concurrency import (
     load_active_claims,
     resolve_owner,
 )
+from agent_evaluator.utils.pii_redaction import DEFAULT_REDACTION_CATEGORIES, redact_pii_text
 
 _REMEDIATION_KIND_MAP: tuple[tuple[str, str], ...] = (
     # reason 접두어(부분 일치) → COMPONENT_GUIDANCE 키
@@ -146,6 +149,29 @@ class LiveVerdict:
             self.remediation = _derive_remediation(self.gate, self.reason)
         elif not self.block:
             self.remediation = None
+
+
+_SEVERITY_ORDER: tuple[str, ...] = ("none", "low", "medium", "high", "critical")
+
+
+@dataclasses.dataclass
+class ResponseGuardConfig:
+    """SPEC-053: 에이전트의 최종 응답 텍스트 자체를 실시간으로 스캔하는 설정.
+
+    ``tool_guard``/``check_before_tool_call``의 모든 체크는 tool-call의
+    이름/인자를 검사 대상으로 하지만, 이 Config는 **응답 텍스트**를 검사
+    대상으로 하는 별개 경로다(:meth:`LiveGuardrail.check_response` 참고).
+    탐지는 전부 기존 정규식 기반 탐지(``OutputLeakageDetector``/``_PII_PATTERNS``)를
+    재사용한다 — 새 패턴 테이블을 만들지 않는다. LLM 호출 없음(지연 최소화가 핵심).
+    """
+
+    action: str = "redact"  # "block" | "redact"
+    categories: list[str] | None = None  # None = DEFAULT_REDACTION_CATEGORIES
+    use_output_leakage_detector: bool = True
+    min_severity: str = "medium"  # OutputLeakageDetector.detect_leakage()의 severity 기준
+
+    def to_dict(self) -> dict[str, Any]:
+        return dataclasses.asdict(self)
 
 
 class LiveGuardrail:
@@ -368,6 +394,10 @@ class LiveGuardrail:
         # from check_before_tool_call() itself (same "pure query" boundary as
         # record_blocked_attempt() generally — see its own docstring).
         self._on_block = on_block if callable(on_block) else None
+        # SPEC-053: lazy, 가드레일 인스턴스당 1개(team_concurrency/branch_guard와 달리
+        # config가 없을 수 있어 ResponseGuardConfig가 처음 쓰일 때 생성) —
+        # tool_guard의 "한 번 만들어 재사용" 원칙과 동일.
+        self._response_leakage_detector: Any = None
 
     # SPEC-041: "순수한 파일 쓰기"로 인정하는 셸 명령 감지 (아래 _is_benign_shell_file_write).
     _PRODUCER_RE = re.compile(r"^\s*(?:cat|printf|echo)\b")          # 파일 내용 생성기
@@ -896,6 +926,126 @@ class LiveGuardrail:
 
         return LiveVerdict(block=False)
 
+    def check_response(
+        self,
+        task_id: str,
+        response_text: str,
+        config: ResponseGuardConfig,
+    ) -> LiveVerdict:
+        """에이전트의 최종 응답 텍스트 자체를 검사한다 (SPEC-053 REQ-2).
+
+        ``check_before_tool_call``과 대칭이지만 검사 대상이 다르다 — tool-call의
+        이름/인자가 아니라 **응답 텍스트**. LLM 호출 없이 기존 정규식 기반 탐지
+        (``OutputLeakageDetector``/``_PII_PATTERNS``)만 재사용한다.
+
+        순수 조회 — 이 메서드 호출로 내부 상태는 바뀌지 않는다(``_response_leakage_detector``는
+        인스턴스당 1개를 지연 생성해 재사용할 뿐, 호출마다 늘어나는 이력은 없음).
+
+        Args:
+            task_id: 세션/태스크 식별자.
+            response_text: 검사할 에이전트의 최종 응답 텍스트.
+            config: 탐지 범위·action(`block`/`redact`)·severity 기준.
+
+        Returns:
+            LiveVerdict: ``action="block"``이고 뭔가 걸리면 ``block=True``.
+            ``action="redact"``이고 뭔가 걸리면 ``block=False``이지만
+            ``detail["redacted_text"]``에 마스킹된 텍스트가 실린다 — 차단이
+            아니라 "이 텍스트로 바꿔서 통과시켜라"는 신호다. 아무것도 안 걸리면
+            ``detail`` 없이 ``block=False``.
+        """
+        if not isinstance(response_text, str) or not response_text:
+            return LiveVerdict(block=False)
+
+        hit_categories: list[str] = []
+        severity = "none"
+        # category -> compiled patterns, built from the SAME pattern objects
+        # OutputLeakageDetector already compiled — no new pattern table (REQ-2's
+        # "탐지는 전부 기존 정규식 재사용" also covers the redaction step).
+        leak_redaction_patterns: dict[str, list[re.Pattern]] = {}
+
+        if config.use_output_leakage_detector:
+            if self._response_leakage_detector is None:
+                self._response_leakage_detector = OutputLeakageDetector()
+            det = self._response_leakage_detector
+            leak = det.detect_leakage(task_id, response_text)
+            if leak.get("leakage_count"):
+                _leak_pattern_map: dict[str, list[re.Pattern]] = {
+                    "api_key": det.api_key_patterns,
+                    "password": det.password_patterns,
+                    "credit_card": [det.credit_card_pattern],
+                    "email": [det.email_pattern],
+                    "phone": [det.phone_pattern],
+                    "ssn": [det.ssn_pattern],
+                    "private_ip": det.private_ip_patterns,
+                    "file_path": det.file_path_patterns,
+                    "jwt_token": [det.jwt_token_pattern],
+                    "db_connection": det.db_connection_patterns,
+                    "iban": [det.iban_pattern],
+                    "crypto_address": det.crypto_patterns,
+                }
+                for key in leak:
+                    if not (key.startswith("contains_") and leak[key]):
+                        continue
+                    cat = key[len("contains_"):]
+                    hit_categories.append(cat)
+                    if cat in _leak_pattern_map:
+                        leak_redaction_patterns[cat] = _leak_pattern_map[cat]
+                severity = leak.get("severity") or "none"
+
+        pii_categories = (
+            config.categories if config.categories is not None else DEFAULT_REDACTION_CATEGORIES
+        )
+        pii_hits = [
+            c for c in pii_categories
+            if c in _PII_PATTERNS and re.search(_PII_PATTERNS[c], response_text)
+        ]
+        if pii_hits:
+            hit_categories.extend(pii_hits)
+            # PII 패턴 자체엔 severity가 없으므로, 아직 아무것도 안 걸렸다면 "medium"으로 둔다
+            # (OutputLeakageDetector가 더 높은 severity를 이미 잡았으면 그 값을 유지).
+            if severity == "none":
+                severity = "medium"
+
+        if not hit_categories:
+            return LiveVerdict(block=False)
+
+        try:
+            min_rank = _SEVERITY_ORDER.index(config.min_severity)
+        except ValueError:
+            min_rank = _SEVERITY_ORDER.index("medium")
+        try:
+            hit_rank = _SEVERITY_ORDER.index(severity)
+        except ValueError:
+            hit_rank = 0
+        if hit_rank < min_rank:
+            return LiveVerdict(block=False)
+
+        hit_categories = sorted(set(hit_categories))
+
+        if config.action == "block":
+            return LiveVerdict(
+                block=True,
+                gate="E",
+                reason=(
+                    f"response content guard: {hit_categories} severity={severity} "
+                    f"(task_id={task_id})"
+                ),
+                detail={"categories": hit_categories, "severity": severity},
+            )
+
+        redacted = redact_pii_text(response_text, pii_hits) if pii_hits else response_text
+        for cat, patterns in leak_redaction_patterns.items():
+            for pattern in patterns:
+                redacted = pattern.sub(f"[REDACTED:{cat}]", redacted)
+        return LiveVerdict(
+            block=False,
+            detail={
+                "redacted_text": redacted,
+                "categories": hit_categories,
+                "severity": severity,
+            },
+        )
+
     # SPEC-031 REQ-1: record_tool_call(output=...)이 병합할 수 있는 키 화이트리스트 —
     # 호출자가 실수로(또는 악의적으로) "name"/"arguments"를 output에 넣어도 무시된다.
     _ALLOWED_OUTPUT_KEYS = ("success", "exit_code", "stdout", "stderr")
@@ -1394,6 +1544,14 @@ def live_guardrail_session(
         _guardrail_ctx_var.reset(token)
         if audit_log_path:
             _flush_blocked_attempts_audit(guardrail, audit_log_path, since_index=_start)
+
+
+def active_guardrail_session() -> tuple[LiveGuardrail, str] | None:
+    """SPEC-053: the ``(guardrail, task_id)`` the nearest enclosing
+    :func:`live_guardrail_session` set, or ``None`` outside one. Same
+    contextvar ``tool_guard`` itself reads — a clean accessor so callers
+    (``@agent_eval``'s ``response_guard``) never reach into the private var."""
+    return _guardrail_ctx_var.get()
 
 
 def _bind_call_params(func: Callable, args: tuple, kwargs: dict) -> dict[str, Any]:

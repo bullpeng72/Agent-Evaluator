@@ -3458,6 +3458,22 @@ class PerformanceMonitor:
         except Exception:  # pragma: no cover - defensive
             _adv_lineage = {}
 
+        # SPEC-053: same dedup pattern — the live response content guard's config.
+        _rg_lineage: dict[str, Any] = {}
+        try:
+            _rg_seen: list[dict[str, Any]] = []
+            for t in self.tcr_tracker.tasks:
+                _ex = getattr(t, "extra", None)
+                _rg = _ex.get("response_guard") if isinstance(_ex, dict) else None
+                if isinstance(_rg, dict) and _rg not in _rg_seen:
+                    _rg_seen.append(_rg)
+            if len(_rg_seen) == 1:
+                _rg_lineage["response_guard"] = _rg_seen[0]
+            elif _rg_seen:
+                _rg_lineage["response_guard"] = _rg_seen
+        except Exception:  # pragma: no cover - defensive
+            _rg_lineage = {}
+
         return {
             "sdk_version": self._sdk_version,
             "git_commit": self._git_commit,
@@ -3466,6 +3482,7 @@ class PerformanceMonitor:
             **_eval_set,
             **_fi_lineage,
             **_adv_lineage,
+            **_rg_lineage,
             **_lineage_prompt,
             "reproducibility_manifest": self._build_reproducibility_manifest(),
             # SPEC-029: agent_version="auto"의 불투명한 dirty-hash에 사람이 읽을 수 있는
@@ -3717,6 +3734,18 @@ class PerformanceMonitor:
                 extra_metrics["llm_judge_pairwise"] = _pw
         except Exception as _pw_exc:  # pragma: no cover - defensive
             logger.debug("pairwise-judge history assembly failed (ignored): %s", _pw_exc)
+
+        # SPEC-052: same pattern as llm_judge_pairwise above — surface judge_trajectory()
+        # history. Absent unless judge_trajectory() was actually called.
+        try:
+            _traj = list(getattr(self.llm_judge, "trajectory_results", []) or [])
+            _traj = [r for r in _traj if isinstance(r, dict) and not r.get("skipped")]
+            if _traj:
+                if extra_metrics is None:
+                    extra_metrics = {}
+                extra_metrics["llm_judge_trajectory"] = _traj
+        except Exception as _traj_exc:  # pragma: no cover - defensive
+            logger.debug("trajectory-judge history assembly failed (ignored): %s", _traj_exc)
 
         report = EvaluationReport(
             period="current_session",

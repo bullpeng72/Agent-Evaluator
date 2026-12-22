@@ -1989,6 +1989,46 @@
         }
       }
     },
+    "trajectory_judgment": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": true,
+      "properties": {
+        "n_judged": {
+          "type": "integer"
+        },
+        "avg_quality": {
+          "type": "number"
+        },
+        "worst_tasks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true,
+            "required": [
+              "task_id",
+              "trajectory_quality"
+            ],
+            "properties": {
+              "task_id": {
+                "type": "string"
+              },
+              "trajectory_quality": {
+                "type": "number"
+              },
+              "flagged_steps": {
+                "type": "array"
+              },
+              "reasoning": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
     "experiments": {
       "type": [
         "array",

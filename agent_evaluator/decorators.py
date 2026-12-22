@@ -497,6 +497,50 @@ def _exit_adversarial_injection(token: Any) -> None:
         pass
 
 
+def _apply_response_guard(task_id: str, response_text: Any, config: Any) -> Any:
+    """SPEC-053 REQ-3: scan ``response_text`` with ``config`` (a ``ResponseGuardConfig``)
+    right before it is handed back to the caller. ``config is None`` (every existing
+    caller) is a transparent no-op — never touches a non-``str`` result (mirrors
+    SPEC-051's adversarial-injection non-str passthrough).
+
+    Reuses whichever ``LiveGuardrail`` is already active for this call
+    (``live_guardrail_session``/``tool_guard`` context, via
+    :func:`agent_evaluator.gates.live_guardrail.active_guardrail_session`) so the same
+    instance's audit trail (``_blocked_attempts``) picks up a block here too; absent
+    one, a throwaway one-off ``LiveGuardrail()`` is used just for this call.
+
+    Returns the (possibly redacted) text unchanged on no hit / any internal failure
+    (fail-open, same as every other live check). Raises ``GuardrailBlockedError`` only
+    for a deliberate ``action="block"`` hit — the caller sets ``has_error``/``error_msg``
+    around this call, same pattern as the retry loop above.
+    """
+    if config is None or not isinstance(response_text, str) or not response_text:
+        return response_text
+    try:
+        from agent_evaluator.gates.live_guardrail import (
+            GuardrailBlockedError,
+            LiveGuardrail,
+            active_guardrail_session,
+        )
+
+        _active = active_guardrail_session()
+        guardrail = _active[0] if _active is not None else LiveGuardrail()
+        verdict = guardrail.check_response(task_id, response_text, config)
+    except Exception as _rg_exc:  # pragma: no cover - defensive
+        logger.debug("response_guard check failed (ignored, fail-open): %s", _rg_exc)
+        return response_text
+    if verdict.block:
+        if guardrail._blocked_capture.get("enabled", True):
+            try:
+                guardrail.record_blocked_attempt(task_id, "response_guard", verdict)
+            except Exception:  # pragma: no cover - defensive
+                pass
+        raise GuardrailBlockedError(verdict)
+    if verdict.detail and verdict.detail.get("redacted_text") is not None:
+        return verdict.detail["redacted_text"]
+    return response_text
+
+
 # ---------------------------------------------------------------------------
 # Framework adapters (24) + dispatch tables  ->  framework_adapters.py
 # Extracted from this module. Re-exported so
@@ -1103,6 +1147,7 @@ def _build_and_record(  # pyright: ignore[reportGeneralTypeIssues]
     fault_tolerance: FaultToleranceConfig | None = None,
     fault_injection: Any = None,  # SPEC-043 REQ-5: FaultInjectionConfig | None
     adversarial_injection: Any = None,  # SPEC-051: AdversarialInjectionConfig | None
+    response_guard: Any = None,  # SPEC-053: ResponseGuardConfig | None
     plan_tracking: PlanConfig | None = None,
     # v0.9.1+: 신규 Harness Config
     sla: SLAConfig | None = None,
@@ -1479,6 +1524,17 @@ def _build_and_record(  # pyright: ignore[reportGeneralTypeIssues]
                 )
             except Exception as _e:  # pragma: no cover - defensive
                 logger.debug("adversarial_injection echo failed (ignored): %s", _e)
+
+        # SPEC-053 REQ-5: same echo pattern — the static config only (what was
+        # actually detected/redacted is a live-boundary concern, not scoring data).
+        if response_guard is not None:
+            try:
+                _p1_extra["response_guard"] = (
+                    response_guard.to_dict()
+                    if hasattr(response_guard, "to_dict") else dict(response_guard)
+                )
+            except Exception as _e:  # pragma: no cover - defensive
+                logger.debug("response_guard echo failed (ignored): %s", _e)
 
         if plan_tracking is not None:
             try:
@@ -2534,6 +2590,9 @@ def agent_eval(
     fault_injection: Any = None,  # FaultInjectionConfig | None
     # SPEC-051: sibling harness — tampers a successful tool call's str result
     adversarial_injection: Any = None,  # AdversarialInjectionConfig | None
+    # SPEC-053: scans the wrapped function's own final str return value (not a tool
+    # call) right before it reaches the caller — block or redact.
+    response_guard: Any = None,  # ResponseGuardConfig | None
 ) -> Any:
     """동기·비동기 에이전트 함수에 평가를 자동 적용하는 데코레이터 (sync/async 자동 감지).
 
@@ -3021,6 +3080,17 @@ def agent_eval(
                                 logger.debug("reproducibility extra run failed (ignored): %s", _re)
                                 _repro_responses.append("")
                     # skip_side_effects=True: 추가 실행 skip → run_count=1, score=1.0 반환
+                if response_guard is not None:
+                    try:
+                        caller_result = _apply_response_guard(
+                            task_id, caller_result, response_guard
+                        )
+                    except Exception as _rg_exc:
+                        # SPEC-053: only a deliberate action="block" hit reaches here —
+                        # _apply_response_guard() itself fails open on any internal error.
+                        has_error = True
+                        error_msg = str(_rg_exc)
+                        raise
                 return caller_result
             except Exception:
                 raise
@@ -3097,6 +3167,7 @@ def agent_eval(
                         fault_tolerance=fault_tolerance,
                         fault_injection=fault_injection,
                         adversarial_injection=adversarial_injection,
+                        response_guard=response_guard,
                         plan_tracking=plan_tracking,
                         sla=sla,
                         threat_severity=threat_severity,
@@ -3259,6 +3330,17 @@ def agent_eval(
                                 )
                                 _repro_responses.append("")
                     # skip_side_effects=True: 추가 실행 skip → run_count=1, score=1.0 반환
+                if response_guard is not None:
+                    try:
+                        caller_result = _apply_response_guard(
+                            task_id, caller_result, response_guard
+                        )
+                    except Exception as _rg_exc:
+                        # SPEC-053: only a deliberate action="block" hit reaches here —
+                        # _apply_response_guard() itself fails open on any internal error.
+                        has_error = True
+                        error_msg = str(_rg_exc)
+                        raise
                 return caller_result
             except Exception:
                 raise
@@ -3335,6 +3417,7 @@ def agent_eval(
                         fault_tolerance=fault_tolerance,
                         fault_injection=fault_injection,
                         adversarial_injection=adversarial_injection,
+                        response_guard=response_guard,
                         plan_tracking=plan_tracking,
                         sla=sla,
                         threat_severity=threat_severity,
@@ -3469,6 +3552,7 @@ def agent_eval(
                         fault_tolerance=fault_tolerance,
                         fault_injection=fault_injection,
                         adversarial_injection=adversarial_injection,
+                        response_guard=response_guard,
                         plan_tracking=plan_tracking,
                         agent_role=agent_role,
                         graceful_degradation=graceful_degradation,
@@ -3596,6 +3680,7 @@ def agent_eval(
                         fault_tolerance=fault_tolerance,
                         fault_injection=fault_injection,
                         adversarial_injection=adversarial_injection,
+                        response_guard=response_guard,
                         plan_tracking=plan_tracking,
                         agent_role=agent_role,
                         graceful_degradation=graceful_degradation,

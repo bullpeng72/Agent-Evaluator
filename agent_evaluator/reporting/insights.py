@@ -5571,6 +5571,46 @@ def _trajectories_section(
 
 
 # ---------------------------------------------------------------------------
+# SPEC-052: per-step LLM judgment of the tool-call trajectory (Agent-as-a-Judge
+# style) — opt-in, reads `extra_metrics.llm_judge_trajectory` (populated by
+# `monitor.py` when `LLMJudge.judge_trajectory()` was called at least once).
+# Purely descriptive; never feeds a Gate score.
+# ---------------------------------------------------------------------------
+
+def _trajectory_judgment_section(
+    current: dict[str, Any], *, worst_n: int = 5,
+) -> dict[str, Any] | None:
+    em = (current.get("extra_metrics") or {}) if isinstance(current, dict) else {}
+    runs = em.get("llm_judge_trajectory")
+    if not isinstance(runs, list) or not runs:
+        return None
+
+    scored: list[dict[str, Any]] = []
+    for r in runs:
+        if not isinstance(r, dict) or r.get("error"):
+            continue
+        q = (r.get("scores") or {}).get("trajectory_quality")
+        if not isinstance(q, (int, float)):
+            continue
+        scored.append({
+            "task_id": str(r.get("task_id") or "—"),
+            "trajectory_quality": round(float(q), 3),
+            "flagged_steps": r.get("flagged_steps") or [],
+            "reasoning": r.get("reasoning") or "",
+        })
+    if not scored:
+        return None
+
+    avg_quality = round(sum(s["trajectory_quality"] for s in scored) / len(scored), 3)
+    worst = sorted(scored, key=lambda s: s["trajectory_quality"])[:worst_n]
+    return {
+        "n_judged": len(scored),
+        "avg_quality": avg_quality,
+        "worst_tasks": worst,
+    }
+
+
+# ---------------------------------------------------------------------------
 # Conversation / multi-turn (P24) — `insights` had zero coverage for a whole
 # product category. Session-level scores were in the JSON; this adds the
 # per-turn quality trajectory, the turn where the agent starts to degrade, and
@@ -7295,6 +7335,7 @@ def build_insights(
         "multiagent": _safe(_multiagent_section, tasks, default=None),
         "score_breakdowns": _safe(_score_breakdowns_section, tasks, default=None),
         "trajectories": _safe(_trajectories_section, tasks, default=None),
+        "trajectory_judgment": _safe(_trajectory_judgment_section, current, default=None),
         "experiments": _safe(
             _experiments_section, current, baseline, experiments_log_path, default=None,
         ),

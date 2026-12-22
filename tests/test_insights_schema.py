@@ -6,6 +6,7 @@ SPEC-041 P20 — `extra_metrics.insights` is a documented contract.
 ``build_insights()`` output must validate against it so CI / automation
 consumers can rely on the shape.
 """
+
 from __future__ import annotations
 
 import json
@@ -17,8 +18,7 @@ import pytest
 from agent_evaluator.reporting.insights import INSIGHTS_SCHEMA_VERSION, build_insights
 
 _SCHEMA_PATH = (
-    Path(__file__).resolve().parents[1]
-    / "agent_evaluator" / "schemas" / "insights.schema.json"
+    Path(__file__).resolve().parents[1] / "agent_evaluator" / "schemas" / "insights.schema.json"
 )
 
 
@@ -29,8 +29,12 @@ def schema():
 
 def _task(tid, *, ok, ttype="qa", judge=None, extra=None):
     d = {
-        "task_id": tid, "task_type": ttype, "success": ok,
-        "question": f"q {tid}", "response": "r", "ground_truth": "gt",
+        "task_id": tid,
+        "task_type": ttype,
+        "success": ok,
+        "question": f"q {tid}",
+        "response": "r",
+        "ground_truth": "gt",
         "accuracy_score": 0.9 if ok else 0.2,
         "completion_score": 1.0 if ok else 0.1,
         "tokens_used": {"input": 100, "output": 50, "total": 150},
@@ -81,24 +85,53 @@ class TestBuildInsightsValidates:
         tasks = (
             [_task(f"d{i}", ok=False, judge=9.0) for i in range(3)]
             + [_task(f"b{i}", ok=True, judge=7.0) for i in range(2)]
-            + [_task("flaky", ok=True, judge=8.0,
-                     extra={"reproducibility": {"score": 0.4, "variance": 0.05,
-                                                "run_count": 3,
-                                                "sample_responses": ["A", "B", "C"]}})]
+            + [
+                _task(
+                    "flaky",
+                    ok=True,
+                    judge=8.0,
+                    extra={
+                        "reproducibility": {
+                            "score": 0.4,
+                            "variance": 0.05,
+                            "run_count": 3,
+                            "sample_responses": ["A", "B", "C"],
+                        }
+                    },
+                )
+            ]
             + [_task(f"ok{i}", ok=True, judge=8.5) for i in range(12)]
         )
         for t in tasks[:3]:
             t["accuracy_score"] = 0.2
         rpt = _report(
-            {"A": {"score": 0.45, "status": "fail", "gate": "fail",
-                   "details": {"tcr_pct": 45.0, "avg_subtask_completion": 0.3}}},
+            {
+                "A": {
+                    "score": 0.45,
+                    "status": "fail",
+                    "gate": "fail",
+                    "details": {"tcr_pct": 45.0, "avg_subtask_completion": 0.3},
+                }
+            },
             tasks,
-            lineage={"prompt_text": "You are helpful.", "prompt_hash": "abc123",
-                     "config_snapshot": {"temperature": 0.7}},
-            security={"input_sanitizer": {"evaluations": [
-                {"task_id": "d0", "has_prompt_injection": True, "threat_count": 1,
-                 "sanitization_needed": True, "risk_level": "high"},
-            ]}},
+            lineage={
+                "prompt_text": "You are helpful.",
+                "prompt_hash": "abc123",
+                "config_snapshot": {"temperature": 0.7},
+            },
+            security={
+                "input_sanitizer": {
+                    "evaluations": [
+                        {
+                            "task_id": "d0",
+                            "has_prompt_injection": True,
+                            "threat_count": 1,
+                            "sanitization_needed": True,
+                            "risk_level": "high",
+                        },
+                    ]
+                }
+            },
         )
         ins = build_insights(rpt)
         self._check(schema, ins)
@@ -116,8 +149,7 @@ class TestBuildInsightsValidates:
             lineage={"prompt_text": "v1 prompt\nline two", "prompt_hash": "h1"},
         )
         cur = _report(
-            {"A": {"score": 0.5, "status": "fail", "gate": "fail",
-                   "details": {"tcr_pct": 50.0}}},
+            {"A": {"score": 0.5, "status": "fail", "gate": "fail", "details": {"tcr_pct": 50.0}}},
             [_task(f"t{i}", ok=i > 9) for i in range(20)],
             lineage={"prompt_text": "v2 prompt\nline two changed", "prompt_hash": "h2"},
         )
@@ -168,7 +200,7 @@ class TestBuildInsightsValidates:
         ins = build_insights(cur)
         self._check(schema, ins)
         lp = ins["lifecycle_phase"]
-        assert lp["primary"] == "analysis"          # first run
+        assert lp["primary"] == "analysis"  # first run
         assert lp["order"][0] == "analysis" and lp["order"][-1] == "operations"
         assert any("baseline" in m for m in lp["missing"])
         # with a baseline it reads as verification
@@ -183,8 +215,7 @@ class TestBuildInsightsValidates:
     def test_partial_mode_running_verdict(self, schema):
         # P50 — mid-run subset: still schema-valid, carries running_verdict
         cur = _report(
-            {"A": {"score": 0.45, "status": "fail", "gate": "fail",
-                   "details": {"tcr_pct": 30.0}}},
+            {"A": {"score": 0.45, "status": "fail", "gate": "fail", "details": {"tcr_pct": 30.0}}},
             [_task(f"f{i}", ok=False) for i in range(28)]
             + [_task(f"p{i}", ok=True) for i in range(4)],
         )
@@ -199,19 +230,37 @@ class TestBuildInsightsValidates:
     def test_improvement_priors_section(self, schema, tmp_path):
         # P57 — cross-run learning from the experiment + outcome logs
         import json as _j
-        (tmp_path / "experiments.jsonl").write_text("\n".join(_j.dumps(e) for e in [
-            {"experiment_id": "e1", "status": "resolved", "target_gate": "A",
-             "note": "[improve] Gate A prompt_edit: g", "verdict": "confirmed",
-             "actual_delta": 0.08},
-            {"experiment_id": "e2", "status": "resolved", "target_gate": "A",
-             "note": "prompt rewrite", "verdict": "confirmed", "actual_delta": 0.05},
-        ]))
+
+        (tmp_path / "experiments.jsonl").write_text(
+            "\n".join(
+                _j.dumps(e)
+                for e in [
+                    {
+                        "experiment_id": "e1",
+                        "status": "resolved",
+                        "target_gate": "A",
+                        "note": "[improve] Gate A prompt_edit: g",
+                        "verdict": "confirmed",
+                        "actual_delta": 0.08,
+                    },
+                    {
+                        "experiment_id": "e2",
+                        "status": "resolved",
+                        "target_gate": "A",
+                        "note": "prompt rewrite",
+                        "verdict": "confirmed",
+                        "actual_delta": 0.05,
+                    },
+                ]
+            )
+        )
         rpt = _report(
             {"A": {"score": 0.6, "status": "warn", "gate": "warn", "details": {}}},
             [_task(f"t{i}", ok=i > 5) for i in range(15)],
         )
         ins = build_insights(
-            rpt, experiments_log_path=str(tmp_path / "experiments.jsonl"),
+            rpt,
+            experiments_log_path=str(tmp_path / "experiments.jsonl"),
         )
         self._check(schema, ins)
         assert ins["improvement_priors"] is not None
@@ -234,8 +283,8 @@ class TestBuildInsightsValidates:
             tasks,
         )
         rpt["extra_metrics"]["lineage"] = {
-            "prompt_text": "Answer using the retrieved context. "
-                           "Break the task into numbered steps."}
+            "prompt_text": "Answer using the retrieved context. Break the task into numbered steps."
+        }
         ins = build_insights(rpt)
         self._check(schema, ins)
         ft = ins["failure_taxonomy"]
@@ -248,19 +297,31 @@ class TestBuildInsightsValidates:
     def test_contrast_pairs_section(self, schema):
         # P62 — needs both failing and similar passing tasks
         tasks = [
-            {"task_id": "f1", "task_type": "qa", "success": False,
-             "completion_score": 0.2, "accuracy_score": 0.2,
-             "question": "how do I return a laptop", "response": "no",
-             "ground_truth": "14 days", "context": ["hours are 9-5"]},
-            {"task_id": "p1", "task_type": "qa", "success": True,
-             "completion_score": 1.0, "accuracy_score": 0.95,
-             "question": "how do I return a phone", "response": "yes within 14 days",
-             "ground_truth": "14 days",
-             "context": ["returns within 14 days get a full refund"]},
+            {
+                "task_id": "f1",
+                "task_type": "qa",
+                "success": False,
+                "completion_score": 0.2,
+                "accuracy_score": 0.2,
+                "question": "how do I return a laptop",
+                "response": "no",
+                "ground_truth": "14 days",
+                "context": ["hours are 9-5"],
+            },
+            {
+                "task_id": "p1",
+                "task_type": "qa",
+                "success": True,
+                "completion_score": 1.0,
+                "accuracy_score": 0.95,
+                "question": "how do I return a phone",
+                "response": "yes within 14 days",
+                "ground_truth": "14 days",
+                "context": ["returns within 14 days get a full refund"],
+            },
         ]
         tasks += [_task(f"ok{i}", ok=True) for i in range(8)]
-        rpt = _report({"A": {"score": 0.6, "status": "warn", "gate": "warn",
-                             "details": {}}}, tasks)
+        rpt = _report({"A": {"score": 0.6, "status": "warn", "gate": "warn", "details": {}}}, tasks)
         ins = build_insights(rpt)
         self._check(schema, ins)
         if ins.get("contrast_pairs"):
@@ -269,9 +330,13 @@ class TestBuildInsightsValidates:
     def test_golden_health_section(self, schema, tmp_path):
         # P58 — golden-set health rides on a golden_set_path
         import json as _j
+
         gp = tmp_path / "golden.json"
-        gp.write_text(_j.dumps({"items": [
-            {"question": "track order status", "ground_truth": "use the portal"}]}))
+        gp.write_text(
+            _j.dumps(
+                {"items": [{"question": "track order status", "ground_truth": "use the portal"}]}
+            )
+        )
         rpt = _report(
             {"A": {"score": 0.5, "status": "fail", "gate": "fail", "details": {}}},
             [_task(f"to{i}", ok=False) for i in range(4)]
@@ -289,9 +354,11 @@ class TestBuildInsightsValidates:
             {"A": {"score": 0.72, "status": "warn", "gate": "warn", "details": {}}},
             [_task(f"t{i}", ok=i % 4 != 0) for i in range(20)],
         )
-        ref = {"label": "support-rag",
-               "tcr_pct": {"p10": 62, "p25": 70, "p50": 78, "p75": 85, "p90": 91},
-               "gate_scores": {"A": [0.71, 0.74, 0.77, 0.80, 0.83]}}
+        ref = {
+            "label": "support-rag",
+            "tcr_pct": {"p10": 62, "p25": 70, "p50": 78, "p75": 85, "p90": 91},
+            "gate_scores": {"A": [0.71, 0.74, 0.77, 0.80, 0.83]},
+        }
         ins = build_insights(rpt, reference=ref)
         self._check(schema, ins)
         assert ins["reference_frame"] is not None
@@ -324,13 +391,59 @@ class TestBuildInsightsValidates:
             [_task(f"t{i}", ok=True, judge=8.0) for i in range(10)],
         )
         rpt["extra_metrics"]["judge_runs"] = [
-            {"model": "haiku", "cost_usd": 0.1,
-             "scores": {f"t{i}": {"overall": 5.0 if i < 4 else 8.0} for i in range(10)}},
-            {"model": "sonnet", "cost_usd": 0.9,
-             "scores": {f"t{i}": {"overall": 7.0 if i < 4 else 8.0} for i in range(10)}},
+            {
+                "model": "haiku",
+                "cost_usd": 0.1,
+                "scores": {f"t{i}": {"overall": 5.0 if i < 4 else 8.0} for i in range(10)},
+            },
+            {
+                "model": "sonnet",
+                "cost_usd": 0.9,
+                "scores": {f"t{i}": {"overall": 7.0 if i < 4 else 8.0} for i in range(10)},
+            },
         ]
         rpt["efficiency_metrics"] = {"tokens": {"total_cost": 2.0}}
         ins = build_insights(rpt)
         self._check(schema, ins)
         assert ins["judge_robustness"] is not None
         assert ins["judge_robustness"]["n_runs"] == 2
+
+    def test_trajectory_judgment_section(self, schema):
+        # SPEC-052 — extra_metrics.llm_judge_trajectory (LLMJudge.judge_trajectory())
+        rpt = _report(
+            {"A": {"score": 0.7, "status": "warn", "gate": "warn", "details": {}}},
+            [_task(f"t{i}", ok=True) for i in range(5)],
+        )
+        rpt["extra_metrics"]["llm_judge_trajectory"] = [
+            {
+                "task_id": "t0",
+                "scores": {"trajectory_quality": 4.0},
+                "flagged_steps": [],
+                "reasoning": "fine",
+                "model": "haiku",
+                "cost_usd": 0.01,
+            },
+            {
+                "task_id": "t1",
+                "scores": {"trajectory_quality": 1.5},
+                "flagged_steps": [{"step_index": 2, "reasoning": "redundant search"}],
+                "reasoning": "took an unnecessary detour",
+                "model": "haiku",
+                "cost_usd": 0.01,
+            },
+            {"task_id": "t2", "skipped": True},  # sampled out — excluded from aggregation
+        ]
+        ins = build_insights(rpt)
+        self._check(schema, ins)
+        assert ins["trajectory_judgment"] is not None
+        assert ins["trajectory_judgment"]["n_judged"] == 2
+        assert ins["trajectory_judgment"]["worst_tasks"][0]["task_id"] == "t1"
+
+    def test_no_trajectory_judgment_is_none(self, schema):
+        rpt = _report(
+            {"A": {"score": 0.9, "status": "pass", "gate": "pass", "details": {}}},
+            [_task(f"t{i}", ok=True) for i in range(5)],
+        )
+        ins = build_insights(rpt)
+        self._check(schema, ins)
+        assert ins["trajectory_judgment"] is None
