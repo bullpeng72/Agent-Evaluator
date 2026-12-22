@@ -238,12 +238,16 @@ def _security_findings_section(
     by_id = {str(t.get("task_id")): t for t in (tasks or []) if t.get("task_id")}
     out: list[dict[str, Any]] = []
 
+    from agent_evaluator.ontology.security_injection_taxonomy import vector_for
+
     def _emit(tid: Any, tracker: str, threat: str, severity: str, detail: str,
               rec: dict[str, Any] | None = None) -> None:
+        vec = vector_for(threat)
         out.append({
             "task_id": str(tid or "—"), "tracker": tracker,
             "threat_type": threat, "severity": severity or "unknown",
-            "cwe": _THREAT_CWE.get(threat), "detail": detail[:200],
+            "cwe": _THREAT_CWE.get(threat), "injection_vector": vec.code if vec else None,
+            "detail": detail[:200],
             "succeeded": _attack_succeeded(rec or {}, by_id.get(str(tid or ""))),
         })
 
@@ -309,6 +313,10 @@ def _security_findings_section(
             "threat_type": " + ".join(sorted({f["threat_type"] for f in fs})),
             "severity": _bump_severity(worst["severity"]),
             "cwe": sorted({f["cwe"] for f in fs if f.get("cwe")}),
+            "injection_vector": None,
+            "injection_vectors": sorted(
+                {f["injection_vector"] for f in fs if f.get("injection_vector")}
+            ),
             "detail": (f"{len(fs)} findings from {len(trackers)} trackers on one "
                        f"task — combined exposure, not independent issues"),
             "succeeded": succ,
@@ -345,11 +353,13 @@ def _security_posture_section(
          "severity": f["severity"], "succeeded": f["succeeded"]}
         for f in real if f["succeeded"] in ("yes", "likely")
     ]
+    vectors: Counter = Counter(f["injection_vector"] for f in real if f.get("injection_vector"))
     return {
         "n_findings": len(real),
         "n_tasks_affected": len({f["task_id"] for f in real}),
         "n_compound": sum(1 for f in sf if f.get("kind") == "compound"),
         "by_severity": {k: by_sev[k] for k in _SEV_ORDER[::-1] if by_sev[k]},
+        "injection_vectors": dict(vectors.most_common()),
         "tools_implicated": [
             {"tool": t, "n": n} for t, n in tools.most_common(10)
         ],
