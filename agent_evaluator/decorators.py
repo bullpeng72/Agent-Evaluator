@@ -468,6 +468,35 @@ def _exit_fault_injection(token: Any) -> None:
         pass
 
 
+def _enter_adversarial_injection(config: Any) -> Any:
+    """SPEC-051: activate an ``AdversarialInjectionConfig`` for the wrapped call so
+    every ``@tool_guard`` tool inside inherits it. ``None`` (every existing
+    caller) is a transparent no-op. Returns a token for
+    :func:`_exit_adversarial_injection`. Never raises — a broken import must not stop
+    an eval run."""
+    if config is None:
+        return None
+    try:
+        from agent_evaluator.gates.adversarial_injection import enter_adversarial_injection
+
+        return enter_adversarial_injection(config)
+    except Exception as _e:  # pragma: no cover - defensive
+        logger.debug("adversarial_injection setup failed (ignored): %s", _e)
+        return None
+
+
+def _exit_adversarial_injection(token: Any) -> None:
+    """Undo :func:`_enter_adversarial_injection`. Never raises."""
+    if token is None:
+        return
+    try:
+        from agent_evaluator.gates.adversarial_injection import exit_adversarial_injection
+
+        exit_adversarial_injection(token)
+    except Exception:  # pragma: no cover - defensive
+        pass
+
+
 # ---------------------------------------------------------------------------
 # Framework adapters (24) + dispatch tables  ->  framework_adapters.py
 # Extracted from this module. Re-exported so
@@ -1073,6 +1102,7 @@ def _build_and_record(  # pyright: ignore[reportGeneralTypeIssues]
     reproducibility_responses: list[str] | None = None,
     fault_tolerance: FaultToleranceConfig | None = None,
     fault_injection: Any = None,  # SPEC-043 REQ-5: FaultInjectionConfig | None
+    adversarial_injection: Any = None,  # SPEC-051: AdversarialInjectionConfig | None
     plan_tracking: PlanConfig | None = None,
     # v0.9.1+: 신규 Harness Config
     sla: SLAConfig | None = None,
@@ -1438,6 +1468,17 @@ def _build_and_record(  # pyright: ignore[reportGeneralTypeIssues]
                 )
             except Exception as _e:  # pragma: no cover - defensive
                 logger.debug("fault_injection echo failed (ignored): %s", _e)
+
+        # SPEC-051: same echo pattern — the config itself, not a per-task log of what
+        # was actually tampered (that's already visible in tool_calls' own results).
+        if adversarial_injection is not None:
+            try:
+                _p1_extra["adversarial_injection"] = (
+                    adversarial_injection.to_dict()
+                    if hasattr(adversarial_injection, "to_dict") else dict(adversarial_injection)
+                )
+            except Exception as _e:  # pragma: no cover - defensive
+                logger.debug("adversarial_injection echo failed (ignored): %s", _e)
 
         if plan_tracking is not None:
             try:
@@ -2491,6 +2532,8 @@ def agent_eval(
     latency_attribution: LatencyAttributionConfig | None = None,
     # SPEC-043 REQ-5: thin fault-injection harness (Gate C/D scoring enrichment)
     fault_injection: Any = None,  # FaultInjectionConfig | None
+    # SPEC-051: sibling harness — tampers a successful tool call's str result
+    adversarial_injection: Any = None,  # AdversarialInjectionConfig | None
 ) -> Any:
     """동기·비동기 에이전트 함수에 평가를 자동 적용하는 데코레이터 (sync/async 자동 감지).
 
@@ -2889,6 +2932,7 @@ def agent_eval(
             caller_result: Any = None  # 호출자에게 반환할 값 (EvalMetadata 제거)
             eval_ctx, _ctx_token = _push_ctx()
             _fi_token = _enter_fault_injection(fault_injection)  # SPEC-043 REQ-5
+            _adv_token = _enter_adversarial_injection(adversarial_injection)  # SPEC-051
             _attempt = 0
             _errors: list[str] = []
             _wait = _retry_delay
@@ -2984,6 +3028,7 @@ def agent_eval(
                 elapsed = time.perf_counter() - start
                 _pop_ctx(_ctx_token)
                 _exit_fault_injection(_fi_token)  # SPEC-043 REQ-5
+                _exit_adversarial_injection(_adv_token)  # SPEC-051
                 _eval_active.reset(_eval_active_token)  # 항목 F: 이중 감지 토큰 복원
                 try:
                     _NEST_DEPTH.reset(_nest_depth_token)  # M2: 중첩 깊이 복원
@@ -3051,6 +3096,7 @@ def agent_eval(
                         reproducibility_responses=_repro_responses,
                         fault_tolerance=fault_tolerance,
                         fault_injection=fault_injection,
+                        adversarial_injection=adversarial_injection,
                         plan_tracking=plan_tracking,
                         sla=sla,
                         threat_severity=threat_severity,
@@ -3117,6 +3163,7 @@ def agent_eval(
             raw: Any = None
             eval_ctx, _ctx_token = _push_ctx()
             _fi_token = _enter_fault_injection(fault_injection)  # SPEC-043 REQ-5
+            _adv_token = _enter_adversarial_injection(adversarial_injection)  # SPEC-051
             # H1: track _eval_active and _NEST_DEPTH for async wrapper (same as gen/agen wrappers)
             _async_eval_active_token = _eval_active.set(True)
             _async_nest_depth_token = _NEST_DEPTH.set(_NEST_DEPTH.get() + 1)
@@ -3218,6 +3265,8 @@ def agent_eval(
             finally:
                 elapsed = time.perf_counter() - start
                 _pop_ctx(_ctx_token)
+                _exit_fault_injection(_fi_token)  # SPEC-043 REQ-5 — was missing on this path
+                _exit_adversarial_injection(_adv_token)  # SPEC-051
                 # H1: restore ContextVar tokens set at async_wrapper entry
                 try: _eval_active.reset(_async_eval_active_token)
                 except Exception: pass
@@ -3285,6 +3334,7 @@ def agent_eval(
                         reproducibility_responses=_repro_responses,
                         fault_tolerance=fault_tolerance,
                         fault_injection=fault_injection,
+                        adversarial_injection=adversarial_injection,
                         plan_tracking=plan_tracking,
                         sla=sla,
                         threat_severity=threat_severity,
@@ -3418,6 +3468,7 @@ def agent_eval(
                         goal_alignment=goal_alignment,
                         fault_tolerance=fault_tolerance,
                         fault_injection=fault_injection,
+                        adversarial_injection=adversarial_injection,
                         plan_tracking=plan_tracking,
                         agent_role=agent_role,
                         graceful_degradation=graceful_degradation,
@@ -3544,6 +3595,7 @@ def agent_eval(
                         goal_alignment=goal_alignment,
                         fault_tolerance=fault_tolerance,
                         fault_injection=fault_injection,
+                        adversarial_injection=adversarial_injection,
                         plan_tracking=plan_tracking,
                         agent_role=agent_role,
                         graceful_degradation=graceful_degradation,

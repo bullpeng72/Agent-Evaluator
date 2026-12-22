@@ -1424,6 +1424,7 @@ def tool_guard(
     fail_closed: bool = False,
     capture_output: Callable[[Any], dict[str, Any]] | None = None,
     fault_injection: Any = None,  # SPEC-043 REQ-5: FaultInjectionConfig | None
+    adversarial_injection: Any = None,  # SPEC-051: AdversarialInjectionConfig | None
 ) -> Callable:
     """도구 함수를 :class:`LiveGuardrail`로 비침습적으로 감싸는 데코레이터 (SPEC-039 REQ-6).
 
@@ -1468,6 +1469,13 @@ def tool_guard(
             생략하면 감싸는 :func:`fault_injection_session` (예:
             ``@agent_eval(fault_injection=...)``)의 설정을 상속. 차단 로직은
             건드리지 않는다.
+        adversarial_injection: (SPEC-051, 선택) :class:`AdversarialInjectionConfig` —
+            호출이 **성공**해 ``str`` 값을 반환한 직후, 시드 고정 RNG로 확률적으로
+            호출자 공급 페이로드를 덧붙이거나(``mode="append"``) 결과를 통째로
+            대체한다(``mode="replace"``). 예외가 난 호출에는 적용되지 않는다.
+            생략하면 감싸는 :func:`adversarial_injection_session`(예:
+            ``@agent_eval(adversarial_injection=...)``)의 설정을 상속. 차단 로직은
+            건드리지 않는다.
 
     Raises:
         GuardrailBlockedError: 호출이 차단됐을 때. ``.verdict``에 판정 상세가 담긴다.
@@ -1504,6 +1512,28 @@ def tool_guard(
             from agent_evaluator.gates.fault_injection import active_injector
 
             return active_injector()
+        except Exception:  # pragma: no cover - defensive
+            return None
+
+    # SPEC-051: same one-injector-per-decorator-instance pattern as fault_injection,
+    # resolved independently (a tool can use either, neither, or both at once).
+    _own_adv_injector: Any = None
+    if adversarial_injection is not None:
+        try:
+            from agent_evaluator.gates.adversarial_injection import _AdversarialInjector
+
+            if not adversarial_injection.is_noop():
+                _own_adv_injector = _AdversarialInjector(adversarial_injection)
+        except Exception:  # pragma: no cover - defensive
+            _own_adv_injector = None
+
+    def _resolve_adv_injector() -> Any:
+        if _own_adv_injector is not None:
+            return _own_adv_injector
+        try:
+            from agent_evaluator.gates.adversarial_injection import active_adversarial_injector
+
+            return active_adversarial_injector()
         except Exception:  # pragma: no cover - defensive
             return None
 
@@ -1564,10 +1594,14 @@ def tool_guard(
             async def async_wrapper(*args: Any, **kwargs: Any) -> Any:
                 ctx = _resolve_ctx()
                 injector = _resolve_injector()
+                adv_injector = _resolve_adv_injector()
                 if ctx is None:
                     if injector is not None:
                         injector.before_call(_name)  # SPEC-043 REQ-5
-                    return await func(*args, **kwargs)
+                    result = await func(*args, **kwargs)
+                    if adv_injector is not None:
+                        result = adv_injector.after_call(_name, result)  # SPEC-051
+                    return result
                 guardrail, task_id = ctx
                 params = _bind_call_params(func, args, kwargs)
                 _check(guardrail, task_id, params)
@@ -1578,6 +1612,8 @@ def tool_guard(
                 except BaseException:
                     _record_failure(guardrail, task_id, params)
                     raise
+                if adv_injector is not None:
+                    result = adv_injector.after_call(_name, result)  # SPEC-051 — success path only
                 _record(guardrail, task_id, params, result)
                 return result
 
@@ -1587,10 +1623,14 @@ def tool_guard(
         def sync_wrapper(*args: Any, **kwargs: Any) -> Any:
             ctx = _resolve_ctx()
             injector = _resolve_injector()
+            adv_injector = _resolve_adv_injector()
             if ctx is None:
                 if injector is not None:
                     injector.before_call(_name)  # SPEC-043 REQ-5
-                return func(*args, **kwargs)
+                result = func(*args, **kwargs)
+                if adv_injector is not None:
+                    result = adv_injector.after_call(_name, result)  # SPEC-051
+                return result
             guardrail, task_id = ctx
             params = _bind_call_params(func, args, kwargs)
             _check(guardrail, task_id, params)
@@ -1601,6 +1641,8 @@ def tool_guard(
             except BaseException:
                 _record_failure(guardrail, task_id, params)
                 raise
+            if adv_injector is not None:
+                result = adv_injector.after_call(_name, result)  # SPEC-051 — success path only
             _record(guardrail, task_id, params, result)
             return result
 

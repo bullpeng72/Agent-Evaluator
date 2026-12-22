@@ -3442,6 +3442,22 @@ class PerformanceMonitor:
         except Exception:  # pragma: no cover - defensive
             _fi_lineage = {}
 
+        # SPEC-051: same dedup pattern as fault_injection, for its sibling harness.
+        _adv_lineage: dict[str, Any] = {}
+        try:
+            _adv_seen: list[dict[str, Any]] = []
+            for t in self.tcr_tracker.tasks:
+                _ex = getattr(t, "extra", None)
+                _adv = _ex.get("adversarial_injection") if isinstance(_ex, dict) else None
+                if isinstance(_adv, dict) and _adv not in _adv_seen:
+                    _adv_seen.append(_adv)
+            if len(_adv_seen) == 1:
+                _adv_lineage["adversarial_injection"] = _adv_seen[0]
+            elif _adv_seen:
+                _adv_lineage["adversarial_injection"] = _adv_seen
+        except Exception:  # pragma: no cover - defensive
+            _adv_lineage = {}
+
         return {
             "sdk_version": self._sdk_version,
             "git_commit": self._git_commit,
@@ -3449,6 +3465,7 @@ class PerformanceMonitor:
             "agent_version": self._agent_version,
             **_eval_set,
             **_fi_lineage,
+            **_adv_lineage,
             **_lineage_prompt,
             "reproducibility_manifest": self._build_reproducibility_manifest(),
             # SPEC-029: agent_version="auto"의 불투명한 dirty-hash에 사람이 읽을 수 있는

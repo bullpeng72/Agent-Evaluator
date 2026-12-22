@@ -19,6 +19,7 @@ from agent_evaluator.gates.fault_injection import (
     FaultInjectionConfig,
     FaultInjectionError,
     _FaultInjector,
+    active_injector,
     fault_injection_session,
 )
 from agent_evaluator.gates.gate_b_behavioral.configs import ScopeConfig
@@ -229,3 +230,19 @@ class TestAgentEvalWiring:
 
         r = await agent("q", ground_truth="a")
         assert r == "degraded"
+
+    @pytest.mark.asyncio
+    async def test_async_agent_resets_injection_context_on_exit(self, tmp_path):
+        # Regression: the async wrapper's finally block used to skip
+        # _exit_fault_injection entirely, leaking the contextvar past the call.
+        mon = PerformanceMonitor(output_dir=str(tmp_path))
+
+        @agent_eval(mon, task_type="qa",
+                    fault_injection=FaultInjectionConfig(fail_tools=["api"]))
+        async def agent(question, ground_truth=""):
+            assert active_injector() is not None
+            return "ok"
+
+        assert active_injector() is None
+        await agent("q", ground_truth="a")
+        assert active_injector() is None

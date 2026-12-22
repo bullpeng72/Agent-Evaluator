@@ -577,7 +577,44 @@ flush_conversation("user_123")
 | **DeepEval** | OSS+SaaS | TaskCompletion, ToolCorrectness | partial (red-team) | partial | Confident AI | from $49/mo |
 | **Arize Phoenix** | OSS+Cloud | FunctionCalling, Planning | ❌ | ❌ | local/Cloud | free+ |
 | **W&B Weave** | SaaS | Multi-agent spans, A2A | Guardrails | partial | SaaS | from $50/mo/seat |
+| **Galileo** (Luna-2) | SaaS | Trajectory, Action Advancement | partial | ❌ (specialized SLM judge) | SaaS | usage-based |
 | **Agent Evaluator** | OSS SDK | **11 kinds** | **5 dedicated** | **✅ all** | **local, free** | **$0** |
+
+### Cost-aware LLM judging (vs. Galileo Luna-2)
+
+Galileo's Luna-2 lowers LLM-judge cost by using a small model *specialized for evaluation*
+instead of a general-purpose one. Agent Evaluator does not ship a specialized judge model —
+its mechanism is different: `judge_escalation_model`/`judge_escalation_threshold` run every
+task through a cheap primary judge first, and re-judge with a pricier model **only** the
+cases the primary judge itself scored as low-confidence (`primary overall < escalation_threshold`).
+Both approaches aim at the same problem (don't pay premium-model prices for every judge call)
+with different mechanisms — treat this as a different tool for the same job, not a drop-in
+equivalent.
+
+```python
+from agent_evaluator import PerformanceMonitor
+
+monitor = PerformanceMonitor(
+    output_dir="results/",
+    enable_llm_judge=True,
+    judge_model="claude-haiku-4-5",          # cheap primary judge
+    judge_escalation_model="claude-opus-4-6", # re-judges only low-confidence primaries
+    judge_escalation_threshold=2.5,           # 0–5 scale; below this, escalate
+)
+```
+
+Illustrative benchmark (1,000 judged tasks, published per-model pricing, ~16.6% of
+primary judgments landing below the threshold and getting escalated — real numbers from
+`LLMJudge`'s own cost accounting, not hand-computed):
+
+| Strategy | Total judge cost |
+|----------|-------------------|
+| Always `claude-opus-4-6` | $6.75 |
+| Tiered (`claude-haiku-4-5` primary + escalation) | $1.50 |
+| **Savings** | **≈78%** |
+
+Your own escalation rate (and therefore savings) depends on how often your primary judge
+is actually uncertain about a task — a harder eval set escalates more and saves less.
 
 ### Agentic-metric detail comparison
 
@@ -600,6 +637,7 @@ flush_conversation("user_123")
 | Precise RAG faithfulness/recall measurement | **Ragas** |
 | LLM unit tests in CI/CD | **DeepEval** |
 | OTEL-based infrastructure + local self-hosting | **Arize Phoenix** |
+| Lower LLM-judge cost without a specialized judge model | **Agent Evaluator** (`judge_escalation_model`) |
 | Agent security verification (prompt injection, privilege escalation) | **Agent Evaluator** |
 | Agentic behavior analysis (tool F1, retry, multi-agent) | **Agent Evaluator** |
 | Measure all native metrics with no extra API cost | **Agent Evaluator** |
