@@ -60,7 +60,7 @@
 #   pip install requests
 #
 # LLM Judge 채점 (ground_truth 없이 5차원 자동 채점):
-#   pip install "agent-evaluator[llm]"         # OpenAI 또는 Anthropic 키 필요
+# openai/anthropic은 이미 코어 의존성이라 추가 설치 불필요 — OpenAI 또는 Anthropic API 키만 있으면 된다.
 
 # ─────────────────────────────────────────────────────────────────────────────
 # ch32 — 로컬 Ollama LLM 로 Phoenix에 실데이터 전송 (Gate A–G 통합 + JSON/HTML/대시보드)

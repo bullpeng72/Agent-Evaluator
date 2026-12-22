@@ -15,6 +15,10 @@ tests/test_report_diagnosis_section.py
 from __future__ import annotations
 
 import json
+import subprocess
+from pathlib import Path
+
+import pytest
 
 from agent_evaluator import PerformanceMonitor, create_taskresult
 from agent_evaluator.rca.recommendation_tracking import record_recommendation_outcome
@@ -287,3 +291,142 @@ class TestAbsoluteModeFailureDiagnosis:
         assert "Gate RCA Diagnosis (Improve)" in html
         assert "<th>Baseline</th>" in html
         assert "<th>Delta</th>" in html
+
+
+class TestSharedCauseExplanations:
+    """Report-quality audit (2026-12-22): `diagnose()`'s generalized
+    `shared_cause_explanations`/`independently_investigate_gates` fields were
+    computed but never rendered — only their SLA-specific backward-compat
+    sibling `sla_shared_cause_check` was. Fixed by rendering generically over
+    `shared_cause_explanations` (future-proof for a non-SLA check) and adding
+    the `independently_investigate_gates` banner."""
+
+    def _cd(self, **details):
+        return {"score": 0.3, "status": "fail", "gate": "fail", "details": details}
+
+    def test_sla_explanation_rendered_for_simultaneous_c_d(self):
+        cur = _harness_groups(
+            C=self._cd(sla_breach_rate=0.5),
+            D=self._cd(sla_window_penalty=0.2),
+        )
+        html = _build_diagnosis(cur)
+        assert "shared cause behind the simultaneous drop in Gate C and D" in html
+
+    def test_independent_banner_when_sla_not_the_cause(self):
+        cur = _harness_groups(
+            C=self._cd(sla_breach_rate=0.0),
+            D=self._cd(sla_window_penalty=0.0),
+        )
+        html = _build_diagnosis(cur)
+        assert "SLA breach/penalty is low" in html
+        assert "No shared cause found for Gate(s) C, D" in html
+
+    def test_remaining_gate_listed_when_only_some_explained(self):
+        # A has no registered shared-cause check with C/D, so it stays
+        # independent even though the SLA check explains C+D.
+        cur = _harness_groups(
+            A=self._cd(avg_subtask_completion=0.2),
+            C=self._cd(sla_breach_rate=0.5),
+            D=self._cd(sla_window_penalty=0.2),
+        )
+        html = _build_diagnosis(cur)
+        assert "shared cause behind the simultaneous drop in Gate C and D" in html
+        assert "No shared cause found for Gate(s) A" in html
+
+    def test_no_independent_banner_for_single_detected_gate(self):
+        cur = _harness_groups(A=self._cd(avg_subtask_completion=0.2))
+        html = _build_diagnosis(cur)
+        assert "No shared cause found for" not in html
+
+    def test_no_independent_banner_when_fully_explained(self):
+        cur = _harness_groups(
+            C=self._cd(sla_breach_rate=0.5),
+            D=self._cd(sla_window_penalty=0.2),
+        )
+        html = _build_diagnosis(cur)
+        assert "No shared cause found for" not in html
+
+
+def _git(repo: Path, *args: str) -> None:
+    subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True)
+
+
+@pytest.fixture
+def real_git_repo(tmp_path: Path) -> Path:
+    """Same real-git fixture as test_phase4_experiment_metadata.py — this
+    module calls real `git` subprocesses, not mocks."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    _git(repo, "config", "user.email", "test@example.com")
+    _git(repo, "config", "user.name", "Test User")
+
+    (repo / "a.py").write_text("print('v1')\n")
+    _git(repo, "add", "a.py")
+    _git(repo, "commit", "-q", "-m", "initial commit")
+
+    (repo / "a.py").write_text("print('v2')\n")
+    (repo / "b.py").write_text("print('new file')\n")
+    _git(repo, "add", "a.py", "b.py")
+    _git(repo, "commit", "-q", "-m", "second commit")
+    return repo
+
+
+def _sha(repo: Path, ref: str = "HEAD") -> str:
+    r = subprocess.run(["git", "-C", str(repo), "rev-parse", ref],
+                       check=True, capture_output=True, text=True)
+    return r.stdout.strip()
+
+
+class TestExperimentMetadataRender:
+    """Report-quality audit (2026-12-22): `diagnose(with_experiment_metadata=True)`
+    existed but no caller anywhere in the SDK ever passed it — the git-diff
+    context (what code actually changed between baseline and current) was
+    computed nowhere and rendered nowhere. Fixed: `_build_diagnosis` now opts
+    in whenever a baseline is given (cheap — 2-3 git subprocess calls, never
+    raises on a non-repo/missing commit)."""
+
+    def test_renders_commit_range_and_changed_files(self, real_git_repo, monkeypatch):
+        monkeypatch.chdir(real_git_repo)
+        base_sha = _sha(real_git_repo, "HEAD~1")
+        cur_sha = _sha(real_git_repo, "HEAD")
+        base = {"extra_metrics": {"lineage": {"git_commit": base_sha},
+                                  "harness_groups": {"A": {"score": 0.9, "status": "pass",
+                                                            "gate": "pass", "details": {}}}}}
+        cur = {"extra_metrics": {"lineage": {"git_commit": cur_sha},
+                                 "harness_groups": {"A": {"score": 0.3, "status": "fail",
+                                                           "gate": "fail", "details": {}}}}}
+        html = _build_diagnosis(cur, base)
+        assert "Code changed between baseline and current" in html
+        assert base_sha[:8] in html
+        assert cur_sha[:8] in html
+        assert "a.py" in html and "b.py" in html
+        assert "second commit" in html
+
+    def test_absent_without_baseline(self):
+        cur = _harness_groups(A={"score": 0.3, "status": "fail", "gate": "fail", "details": {}})
+        html = _build_diagnosis(cur)
+        assert "Code changed between baseline and current" not in html
+
+    def test_absent_when_commits_identical(self, real_git_repo, monkeypatch):
+        monkeypatch.chdir(real_git_repo)
+        sha = _sha(real_git_repo, "HEAD")
+        base = {"extra_metrics": {"lineage": {"git_commit": sha},
+                                  "harness_groups": {"A": {"score": 0.9, "status": "pass",
+                                                            "gate": "pass", "details": {}}}}}
+        cur = {"extra_metrics": {"lineage": {"git_commit": sha},
+                                 "harness_groups": {"A": {"score": 0.3, "status": "fail",
+                                                           "gate": "fail", "details": {}}}}}
+        html = _build_diagnosis(cur, base)
+        assert "Code changed between baseline and current" not in html
+
+    def test_absent_when_outside_a_git_repo(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        base = {"extra_metrics": {"lineage": {"git_commit": "aaa111"},
+                                  "harness_groups": {"A": {"score": 0.9, "status": "pass",
+                                                            "gate": "pass", "details": {}}}}}
+        cur = {"extra_metrics": {"lineage": {"git_commit": "bbb222"},
+                                 "harness_groups": {"A": {"score": 0.3, "status": "fail",
+                                                           "gate": "fail", "details": {}}}}}
+        html = _build_diagnosis(cur, base)
+        assert "Code changed between baseline and current" not in html

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "agent-evaluator"
-version = "1.5.1"
+version = "1.5.2"
 description = "Production-ready evaluation framework for AI agents — 58 metrics (25 native + 33 Harness Config) across 7 evaluation gates: goal achievement, behavioral integrity, reliability, performance, security, multi-agent coordination, and observability"
 readme = {file = "README.md", content-type = "text/markdown"}
 requires-python = ">=3.8"
@@ -73,8 +73,12 @@ dependencies = [
 # 카테고리 2: SDK — 대시보드 + 운영 모니터링 (agent-eval dashboard / monitor)
 # ────────────────────────────────────────────────────────────────────────────
 
-# LLM 클라이언트 — LLMJudge 엔진 (빠름, ~5개 패키지)
-# agent_evaluator/integrations/llm_judge.py 에서 사용
+# LLM 클라이언트 — LLMJudge 엔진.
+# v0.9.1에서 openai/anthropic이 이 extra에서 core dependencies(위 `dependencies`)로
+# 승격되어, 이 extra는 **지금은 완전한 no-op**이다(core install과 내용이 완전히 동일) —
+# 하위호환을 위해 이름만 유지한다(그 시절 `pip install "agent-evaluator[llm]"`을 쓰던
+# 스크립트/CI가 깨지지 않도록). 새 안내 문구는 이 extra를 언급하지 않는다 — 코드/문서에서
+# "pip install agent-evaluator[llm]"을 다시 쓰지 말 것(base install로 이미 충분).
 llm = [
     "openai>=2.0.0,<3.0.0",
     "anthropic>=0.20.0,<3.0.0",
@@ -280,6 +284,7 @@ full = [
     "arize-phoenix>=15.4.0,<21.0.0; python_version >= '3.12'",
     "arize-phoenix>=15.4.0,<19.0.0; python_version >= '3.10' and python_version < '3.12'",
     "pdfplumber>=0.10.0,<1.0.0",
+    "kiwipiepy>=0.17.0",
     "deepeval>=3.0.0,<5.0.0",
     "ragas>=0.4.0,<2.0.0",
     "datasets>=4.0.0,<6.0.0",

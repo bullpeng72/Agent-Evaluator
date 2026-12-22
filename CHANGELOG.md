@@ -1,5 +1,58 @@
 # Changelog
 
+## v1.5.2 (2026-12-22) — trajectory judging, adversarial injection, a live response guardrail, and a report-quality audit
+
+Four SPEC commits in one day (046–053) ported field-tested checks from a downstream platform's own
+dogfooding, followed by an audit of the HTML report itself against its own insight layer — catching
+insight sections that were computed but silently never rendered.
+
+- ✨ **SPEC-046** `gate_calibration.gate_trust()` — flags which Gates' kappa-vs-human agreement is strong
+  enough (sample count + kappa bar) to use as evidence, vs. excluded/untested.
+- ✨ **SPEC-047** `korean_lexicon.py` — advisory Korean OOV (invented-word) detection via kiwipiepy,
+  alongside the existing `grounding.py` term-consistency check.
+- ✨ **SPEC-048** `code_execution.py` / `browser_execution.py` — actually run a deliverable's embedded
+  Python/JS tests and open its HTML in headless Chromium, instead of only checking that they parse.
+  Isolation-first: nothing executes without Docker or an explicit opt-in
+  (`AGENT_EVALUATOR_ALLOW_LOCAL_CODE_EXEC`); new `[e2e]` extra for Playwright.
+- ✨ **SPEC-049** `user_simulator.py` — a synthetic multi-turn conversation simulator driving
+  `ConversationSession` scoring unchanged.
+- ✨ **SPEC-050** a new ontology module classifies existing Gate E security findings into 5 injection
+  vectors (prompt/tool/skill/environment injection + privacy leakage), wired into `insights.py` only.
+- ✨ **SPEC-051** `gates/adversarial_injection.py` — a `fault_injection` sibling that tampers a successful
+  tool result (append/replace, caller-supplied payloads, `target_tools` scoping), wired through
+  `tool_guard()`/`@agent_eval(adversarial_injection=...)`.
+- 🐛 **The async `@agent_eval` wrapper never called `_exit_fault_injection()`** in its `finally` block
+  (the sync wrapper did), leaking the fault-injection contextvar across async calls.
+- ✨ **SPEC-052** `LLMJudge.judge_trajectory()` (Agent-as-a-Judge) — judges a full tool-call trajectory +
+  final response in one LLM call; surfaced via the opt-in `insights.trajectory_judgment` section.
+- ✨ **SPEC-053** `LiveGuardrail.check_response()` — a live response-content guardrail that blocks or
+  redacts an agent's final response text, reusing `OutputLeakageDetector`'s own compiled patterns (no new
+  pattern tables, no LLM call); wired into the decorator's new `response_guard` parameter.
+- 🐛 **Four report-quality fixes found by auditing `comprehensive_report.py` against `insights.py`**:
+  `insights.trajectory_judgment` had zero HTML render (a new "Trajectory Judgment" card); the generalized
+  RCA `shared_cause_explanations`/`independently_investigate_gates` had zero render (only the old
+  SLA-only backward-compat field was shown); the HTML report's CI badge (`_metric_ci_data`) was a second,
+  independent reimplementation of `insights._metric_confidence_section`'s bootstrap-CI logic, now a thin
+  adapter over the one computation; `experiment_metadata` (the baseline-to-current git diff) was computed
+  but no caller anywhere ever opted into `with_experiment_metadata=True` — `_build_diagnosis` now does, and
+  renders the commit range, diff-stat, changed files and commits-between.
+- 🐛 **The `full` install extra was missing `kiwipiepy`** (needed by the new SPEC-047 OOV check); the
+  `[llm]` extra (openai/anthropic have been core dependencies for a while) is now a documented no-op kept
+  only for backward compatibility, instead of 5 stale `pip install agent-evaluator[llm]` hints across the
+  CLI, docstrings and examples.
+- 🐛 **A failed LLM Judge call (bad/expired API key, network error, timeout) could silently wipe out every
+  Gate A–G score for the whole report**, not just the judge-based faithfulness signal. The error path
+  returns a per-task judge result shaped `{"skipped": False, "scores": None, ...}`, and
+  `.get("scores", {}).get("faithfulness")` only substitutes its default when the key is *absent* — not
+  when it is present and `None` — so the next `.get()` raised `AttributeError: 'NoneType' object has no
+  attribute 'get'` inside `harness_groups` aggregation (`gates/shared_metrics.py`,
+  `gates/gate_c_reliability/aggregate.py`) and the whole computation was swallowed into "Gate A-G scores
+  are missing from this report." Found by running all 33 `Evaluator_Examples/` end to end with an expired
+  key. Fixed by falling back to `{}` when the key's *value* is `None`, not just when it is missing; a
+  failed judge call on one task now simply drops that task's faithfulness signal instead of taking down
+  every other Gate's score.
+- ✅ 68 + 23 + 18 + 1 + 44 + 16 + 1 = 171 new tests across the six fixes; 6169 passed overall, 0 regressions.
+
 ## v1.5.1 (2026-12-21) — a scoped target override, a Korean CLI report, and a hardened token estimator
 
 Found while reviewing a downstream platform's real usage of this SDK: a mixed-provider deployment needing

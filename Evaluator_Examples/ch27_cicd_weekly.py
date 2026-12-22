@@ -103,7 +103,7 @@ print("""
           with: {python-version: '3.10'}
           
         - name: Install dependencies
-          run: pip install agent-evaluator[llm]
+          run: pip install agent-evaluator
           
         - name: Run Evaluation
           env:

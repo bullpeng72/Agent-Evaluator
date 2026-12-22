@@ -254,3 +254,21 @@ class TestRetryConsistencyPrefixOrderingByTimestamp:
         assert report.extra_metrics is not None
         details = report.extra_metrics["harness_groups"]["C"]["details"]
         assert round(details["avg_llm_faithfulness"], 4) == round((5.0 + 4.0 + 3.0) / 3, 4)
+
+    def test_llm_judge_failure_does_not_crash_harness_groups(self):
+        """llm_judge 호출이 실패해 scores=None인 task가 섞여도 harness_groups 전체가
+        AttributeError로 죽지 않고, 성공한 task의 faithfulness만 집계해야 한다
+        (LLMJudge의 에러 경로는 {"skipped": False, "scores": None, ...}을 반환함 —
+        .get("scores", {})는 키가 존재하면 기본값을 쓰지 않으므로 None.get()으로 이어져 죽는다)."""
+        m = PerformanceMonitor()
+        m.record_task(_task(
+            "lj_ok", llm_judge={"scores": {"faithfulness": 4.0}, "skipped": False},
+        ))
+        m.record_task(_task(
+            "lj_failed", llm_judge={"skipped": False, "error": "401", "scores": None},
+        ))
+        report = m.generate_report()
+        assert report.extra_metrics is not None
+        groups = report.extra_metrics["harness_groups"]
+        assert "error" not in groups["C"].get("measurement", {}).get("state", "")
+        assert groups["C"]["details"]["avg_llm_faithfulness"] == 4.0

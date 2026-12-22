@@ -6161,7 +6161,7 @@ class EvalDecorator:
         """LLM Judge 평가에 최적화된 ``EvalDecorator`` 팩토리 메서드.
 
         ``LLMJudge`` 와 ``enable_llm_judge=True`` 를 자동 설정한다.
-        ``[llm]`` extras 필요: ``pip install "agent-evaluator[llm]"``.
+        ``openai``/``anthropic``는 코어 의존성이라 추가 설치 불필요 — API 키만 있으면 된다.
 
         Example::
 

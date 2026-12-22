@@ -4,6 +4,16 @@
 
 > **구현 노트 (2026-12-22)**: `integrations/llm_judge.py`에 `judge_trajectory(task_id, question, tool_calls, final_response, context=None, force=False)` 공개 메서드 추가(REQ-1) — `judge_pairwise()`의 "새 공개 메서드 + 병렬 provider 디스패치" 패턴을 그대로 복제: `_call_judge_trajectory` → `_call_claude_trajectory`/`_call_openai_trajectory`/`_call_generic_trajectory`(REQ-3), `_parse_trajectory_response`(JSON 파싱, `trajectory_quality` 0–5 클램프 + `flagged_steps` 검증), `_TRAJECTORY_SYSTEM_PROMPT`/`_build_trajectory_user_message`/`_extract_trajectory_step`(REQ-2, tool_calls 전체를 1회 프롬프트로 직렬화 — `max_context_chars`로 절단). 비용은 기존 `_estimate_cost`/`_pricing` 재사용(REQ-4). `tool_calls`가 비면 API 미호출(`{"skipped": True, "reason": "no_tool_calls"}`). `self.trajectory_results: list[dict]` 신설(REQ-5, `pairwise_results`와 동일 자리). `monitor.py::generate_report()`에 `llm_judge_pairwise` 노출 블록 바로 아래 동일 패턴으로 `extra_metrics["llm_judge_trajectory"]` 추가(REQ-6). `reporting/insights.py`에 `_trajectory_judgment_section`(opt-in, `extra_metrics.llm_judge_trajectory` 없으면 `None`) + `insights.trajectory_judgment = {n_judged, avg_quality, worst_tasks}` 신설(REQ-7) — `insights.schema.json`에 스키마 추가, `test_insights_schema.py`에 시나리오 2건(있음/없음) 추가. `tests/test_spec052_trajectory_judging.py`(27건)로 Acceptance 전부 검증(빈 tool_calls 즉시 skip·API 미호출·sample_rate/budget/연속오류 게이트 재사용·`judge()`/`judge_pairwise()` 결과 오염 없음·파싱 엣지케이스·Gate 점수 불변). ruff 1033→1033(신규 0), mypy 211→211(신규 0, 186개 소스파일). 전체 스위트 6131 passed(6102+27+2, 회귀 0). 아티팩트 재발행 없음(SDK 코드 직접 커밋).
 
+> **후속 수정 (2026-12-22, 리포트 품질 감사)**: `insights.trajectory_judgment` 신설 시 CLAUDE.md 자체의
+> "인사이트 섹션 추가" 체크리스트 (4)단계(`comprehensive_report.py` 렌더)를 빠뜨려, 이 섹션이 JSON
+> `extra_metrics.insights`에는 있지만 HTML 리포트에는 전혀 노출되지 않았음(`grep` 전수 검사로 발견).
+> `comprehensive_report.py::_build_trajectory_judgment()` 신설 — judge_robustness 패턴을 따라
+> `id="trajectory-judgment"` 카드(평균 quality 0–5, worst-N 표: task/quality/judge reasoning/flagged
+> steps)를 `evgrp-stats`("Statistical rigor") 증거그룹에 배선 + `_TOC_LABELS`에 "Trajectory" 추가.
+> `tests/test_spec052_trajectory_judging.py::TestReportRender`(4건: 렌더됨/flagged 스텝 표시됨/데이터
+> 없으면 비표시/TOC 라벨) 추가 — 전체 31 passed. CLAUDE.md의 insights 키 인벤토리에도 `trajectory_judgment`
+> 추가(이전엔 누락).
+
 ## Context
 
 - Arize의 "Agent-as-a-Judge" 패턴은 에이전트의 **최종 출력뿐 아니라 중간 의사결정(각 tool-call/reasoning 스텝)**을 LLM이 단계별로 판정한다 — "이 스텝이 목표 달성에 필요했는가", "이 도구 선택이 적절했는가" 같은 질문.

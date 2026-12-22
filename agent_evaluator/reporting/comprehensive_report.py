@@ -3580,6 +3580,51 @@ def _build_judge_robustness(jr: dict[str, Any] | None) -> str:
     )
 
 
+def _build_trajectory_judgment(tj: dict[str, Any] | None) -> str:
+    """SPEC-052: Agent-as-a-Judge scoring of the *tool-call trajectory itself*
+    (not just the final answer) — was the step sequence sound, or did the agent
+    take a wasteful/wrong path that happened to land on a correct answer?
+    `trajectory_quality` is 0-5. Opt-in — only present when the caller ran
+    `LLMJudge.judge_trajectory()` at least once. Never feeds a Gate score."""
+    if not tj:
+        return ""
+    avg_q = tj.get("avg_quality")
+    n_judged = tj.get("n_judged", 0)
+    col = "#059669" if isinstance(avg_q, (int, float)) and avg_q >= 3.5 else (
+        "#d97706" if isinstance(avg_q, (int, float)) and avg_q >= 2.0 else "#dc2626")
+    avg_s = f'{avg_q:.2f} / 5' if isinstance(avg_q, (int, float)) else "—"
+    rows = ""
+    for w in tj.get("worst_tasks") or []:
+        q = w.get("trajectory_quality")
+        q_s = f'{q:.2f}' if isinstance(q, (int, float)) else "—"
+        flags = w.get("flagged_steps") or []
+        flag_s = "; ".join(
+            f'step {f.get("step_index")}: {_clip(str(f.get("reasoning", "")), 80)}'
+            for f in flags if isinstance(f, dict)
+        ) or "—"
+        reasoning = _clip(str(w.get("reasoning") or ""), 140)
+        rows += (
+            f'<tr><td>{_esc(str(w.get("task_id")))}</td>'
+            f'<td style="text-align:right">{q_s}</td>'
+            f'<td>{_esc(reasoning)}</td>'
+            f'<td style="color:#dc2626">{_esc(flag_s)}</td></tr>'
+        )
+    table_html = (
+        '<table class="mtable" style="margin-top:6px"><thead><tr>'
+        '<th>Task</th><th>Quality</th><th>Judge reasoning</th><th>Flagged steps</th>'
+        f'</tr></thead><tbody>{rows}</tbody></table>' if rows else ""
+    )
+    return (
+        '<div class="gate-section" id="trajectory-judgment" '
+        'style="border-left-color:#7c3aed">'
+        '<h2 style="color:#1e2030">Trajectory Judgment</h2>'
+        f'<p style="font-size:13px;color:#4b5563">LLM judge rated the tool-call '
+        f'trajectory on {n_judged} task(s), not just the final answer — mean quality '
+        f'<strong style="color:{col}">{avg_s}</strong>.</p>'
+        f'{table_html}</div>'
+    )
+
+
 def _build_evaluator_reliability(tasks: list[Any] | None,
                                  current: dict[str, Any] | None) -> str:
     """P14: how much can the reader trust the numbers? Surfaces judge-vs-heuristic
@@ -5440,6 +5485,7 @@ _TOC_LABELS = {
     "multiplicity-audit": "Multi-comp",
     "sample-guidance": "Test next", "reproducibility": "Reproducibility",
     "metric-signal": "Metric signal", "judge-robustness": "Judge robustness",
+    "trajectory-judgment": "Trajectory",
     "evaluator-reliability": "Evaluator trust",
     "review-queue": "Review queue", "security-findings": "Security",
     "blocked-attempts-audit": "Blocked attempts",
@@ -6410,7 +6456,13 @@ def _build_diagnosis(
     )
 
     try:
-        result = diagnose(current_dict, baseline_dict)
+        # 2026-12-22 리포트 품질 감사: baseline이 있을 때 git diff 컨텍스트("뭐가
+        # 바뀌어서 점수가 바뀌었나")를 보여줄 자리가 리포트 어디에도 없었다 — this
+        # SDK 어디에도 `with_experiment_metadata=True`를 켜는 호출부가 없었음(완전히
+        # 죽은 opt-in 기능). git 서브프로세스 2~3회뿐이고 실패해도 조용히 None이라
+        # baseline 비교일 때 기본으로 켠다.
+        result = diagnose(current_dict, baseline_dict,
+                          with_experiment_metadata=baseline_dict is not None)
     except Exception as e:
         return (
             '<div class="gate-section" id="diagnosis" style="border-left-color:#0ea5e9">'
@@ -6438,14 +6490,59 @@ def _build_diagnosis(
             '(baseline vs current delta).</p>'
         )
 
+    _exp_meta = result.get("experiment_metadata")
+    if _exp_meta:
+        changed = _exp_meta.get("changed_files") or []
+        changed_s = ", ".join(changed[:10]) + (f" (+{len(changed) - 10} more)"
+                                               if len(changed) > 10 else "")
+        commits = _exp_meta.get("commits_between") or []
+        commits_s = ""
+        if commits:
+            _commit_rows = "".join(
+                f'<li>{_esc(c.get("sha", "")[:8])} {_esc(c.get("subject", ""))} '
+                f'<span style="color:#9ca3af">— {_esc(c.get("author", ""))}, '
+                f'{_esc(c.get("date", ""))}</span></li>'
+                for c in commits[:10]
+            )
+            commits_s = f'<ul style="margin:4px 0 0 18px;font-size:12px">{_commit_rows}</ul>'
+        blocks.append(
+            '<div class="rec" style="border-left-color:#6366f1">'
+            f'<strong>Code changed between baseline and current</strong> '
+            f'({_esc(_exp_meta.get("from_commit", "")[:8])} → '
+            f'{_esc(_exp_meta.get("to_commit", "")[:8])}, '
+            f'{_esc(_exp_meta.get("diff_stat_summary", ""))})'
+            f'<p style="font-size:12px;color:#4b5563;margin:4px 0 0">{_esc(changed_s)}</p>'
+            f'{commits_s}</div>'
+        )
+
     if result.get("multi_gate_note"):
         blocks.append(
             f'<div class="rec priority-medium"><p>⚠️ {_esc(result["multi_gate_note"])}</p></div>'
         )
 
-    sla_check = result.get("sla_shared_cause_check")
-    if sla_check:
-        blocks.append(f'<div class="rec priority-medium"><p>{_esc(sla_check["note"])}</p></div>')
+    # Generic over every registered SharedCauseCheck (today: SLA only, but the
+    # algorithm itself scales to more) — `sla_shared_cause_check` is the
+    # backward-compat single-check field kept for old consumers; this renders
+    # whichever check(s) actually fired, so a future non-SLA check doesn't go
+    # silently unrendered.
+    for _sce in result.get("shared_cause_explanations") or []:
+        blocks.append(f'<div class="rec priority-medium"><p>{_esc(_sce["note"])}</p></div>')
+    if not result.get("shared_cause_explanations"):
+        sla_check = result.get("sla_shared_cause_check")
+        if sla_check:
+            blocks.append(
+                f'<div class="rec priority-medium"><p>{_esc(sla_check["note"])}</p></div>'
+            )
+    # Only meaningful once we were already in a multi-gate scenario (a single
+    # detected Gate is trivially "investigate this one" — no shared-cause
+    # question to begin with).
+    _indep = result.get("independently_investigate_gates") or []
+    if len(result.get("detected_gates") or []) > 1 and _indep:
+        blocks.append(
+            '<div class="rec priority-medium">'
+            f'<p>No shared cause found for Gate(s) {_esc(", ".join(_indep))} — '
+            'investigate each independently rather than assuming one root cause.</p></div>'
+        )
 
     # SPEC-041: baseline엔 점수가 있었는데 current엔 사라진 Gate — 회귀 감지가 놓치는
     # 측정 커버리지 손실. CLI(cli/diagnose.py)와 동일한 경고를 HTML 리포트에도 낸다.
@@ -6849,10 +6946,20 @@ def _build_conclusion(total_tasks: int, tcr: float, acc: float,
 # P5: per-task score 리스트에서 TCR/Accuracy의 95% 부트스트랩 CI를 계산한다.
 # 소비: 헤더 표시 + Executive Summary 확신도 배지 + Conclusion Grade.
 def _metric_ci_data(tasks: list[Any]) -> dict[str, Any]:
+    """Thin adapter over `insights._metric_confidence_section()` — the actual
+    bootstrap-CI/degenerate-CI computation lives there once (the published
+    `insights.metric_confidence` field); this only normalizes TaskResult-like
+    objects to plain dicts and renames keys to this module's own long-standing
+    `tcr_ci`/`acc_ci` convention, so every call site below keeps working
+    unchanged. (2026-12-22 report-quality audit: this used to be a second,
+    independent reimplementation of the same statistics — a drift risk where
+    the JSON `insights.metric_confidence` and this HTML badge could silently
+    disagree. `n`/`tcr_ci`/`acc_ci`/`tcr_ci_halfwidth`/`tcr_ci_degenerate`/
+    `tcr_constant_value` are this module's names; `insights.py` uses
+    `n_tasks`/`tcr_ci_pct`/`accuracy_ci_pct`/same/same/same.)"""
     if not tasks:
         return {}
-    comps: list[float] = []
-    accs: list[float] = []
+    norm: list[dict[str, Any]] = []
     for t in tasks:
         raw = getattr(t, "raw", None)
         src = raw if isinstance(raw, dict) else None
@@ -6860,30 +6967,23 @@ def _metric_ci_data(tasks: list[Any]) -> dict[str, Any]:
         def _get(key: str, _t: Any = t, _s: Any = src) -> Any:
             return _s.get(key) if _s is not None else getattr(_t, key, None)
 
-        c = _safe_float(_get("completion_score"), None)
-        a = _safe_float(_get("accuracy_score"), None)
-        if c is not None:
-            comps.append(c)
-        if a is not None:
-            accs.append(a)
-    out: dict[str, Any] = {"n": len(tasks)}
-    # P63: a metric that scored identically on every task has a zero-width CI by
-    # construction — flag it so the confidence badge doesn't read "tight" as "precise".
-    if len(comps) >= 2 and max(comps) - min(comps) < 1e-9:
-        out["tcr_ci_degenerate"] = True
-        out["tcr_constant_value"] = round(comps[0], 4)
-    try:
-        from agent_evaluator.utils.confidence import bootstrap_mean_ci
+        norm.append({
+            "completion_score": _get("completion_score"),
+            "accuracy_score": _get("accuracy_score"),
+        })
 
-        if comps:
-            lo, hi = bootstrap_mean_ci(comps)
-            out["tcr_ci"] = (lo * 100.0, hi * 100.0)
-            out["tcr_ci_halfwidth"] = (hi - lo) / 2.0
-        if accs:
-            lo, hi = bootstrap_mean_ci(accs)
-            out["acc_ci"] = (lo * 100.0, hi * 100.0)
-    except Exception:
-        pass
+    from agent_evaluator.reporting.insights import _metric_confidence_section
+
+    ci = _metric_confidence_section(norm)
+    out: dict[str, Any] = {"n": ci.get("n_tasks", len(tasks))}
+    if ci.get("tcr_ci_degenerate"):
+        out["tcr_ci_degenerate"] = True
+        out["tcr_constant_value"] = ci.get("tcr_constant_value")
+    if ci.get("tcr_ci_pct"):
+        out["tcr_ci"] = tuple(ci["tcr_ci_pct"])
+        out["tcr_ci_halfwidth"] = ci.get("tcr_ci_halfwidth")
+    if ci.get("accuracy_ci_pct"):
+        out["acc_ci"] = tuple(ci["accuracy_ci_pct"])
     return out
 
 
@@ -7781,6 +7881,7 @@ def _assemble_report_body(ctx: dict[str, Any]) -> list[str]:
         _eval_set_only(_build_threshold_sensitivity)(g("threshold_sensitivity")),
         _eval_set_only(_build_metric_signal)(g("metric_signal")),
         _build_judge_robustness(g("judge_robustness")),
+        _build_trajectory_judgment(g("trajectory_judgment")),
         _build_evaluator_reliability(ctx["tasks_list"], ctx["current_dict"]),
         _build_nondeterminism(ctx["tasks_list"], g("nondeterminism_repeat")),
         _eval_set_only(_build_reference_frame)(g("reference_frame")),

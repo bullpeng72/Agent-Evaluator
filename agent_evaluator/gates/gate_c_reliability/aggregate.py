@@ -351,7 +351,9 @@ def compute(
             for t in tasks
             if getattr(t, "llm_judge", None)
             and not (t.llm_judge or {}).get("skipped")
-            and isinstance((t.llm_judge or {}).get("scores", {}).get("faithfulness"), (int, float))
+            and isinstance(
+                ((t.llm_judge or {}).get("scores") or {}).get("faithfulness"), (int, float)
+            )
         ]
         _avg_llm_faithfulness = (
             sum(_faith_scores) / len(_faith_scores) if _faith_scores else None

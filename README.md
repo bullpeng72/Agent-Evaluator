@@ -3,7 +3,7 @@
 [![PyPI version](https://img.shields.io/pypi/v/agent-evaluator.svg)](https://pypi.org/project/agent-evaluator/)
 [![Python Version](https://img.shields.io/badge/python-3.8%2B-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Version](https://img.shields.io/badge/version-1.5.1-brightgreen.svg)](https://github.com/bullpeng72/Agent-Evaluator)
+[![Version](https://img.shields.io/badge/version-1.5.2-brightgreen.svg)](https://github.com/bullpeng72/Agent-Evaluator)
 
 **Harness Engineering evaluation SDK that judges AI agent deployment readiness through 7 Gates.**
 
@@ -110,7 +110,7 @@ Full Gate reference: [`Docs/05_QUALITY_GATE.md`](https://github.com/bullpeng72/A
   mSPRT always-valid inference (`--sequential`, safe under repeated peeking), or N-way + FDR correction
   (3+ files). → [`Evaluator_Examples/ch29_sequential_ab_test.py`](https://github.com/bullpeng72/Agent-Evaluator/blob/HEAD/Evaluator_Examples/ch29_sequential_ab_test.py)
 - **Machine-readable insight layer + closed improvement loop** — every result JSON carries an
-  `extra_metrics.insights` object (~67 keys: deployment-readiness verdict + `decision_ready`, Path to
+  `extra_metrics.insights` object (~65 keys: deployment-readiness verdict + `decision_ready`, Path to
   Green, failure clustering, paste-ready fix snippets, per-`(gate, change)` track record,
   `lifecycle_phase`, `nondeterminism_repeat`, `eval_set_delta`, `spec_coverage`, `deploy_decision`).
   `agent-eval target` pins your project SLOs, `agent-eval benchmark` an external reference distribution,
@@ -258,7 +258,9 @@ to do. Every category is additive and independent; combine as needed.
 | **5** | **Examples / full / dev** | `pip install "agent-evaluator[examples]"` | Everything needed to run `Evaluator_Examples/` with real (non-mock) DeepEval/Ragas/dashboard/Phoenix output. `[full]` = category 4's frameworks all at once (⚠️ 10+ min install); `[dev]` = contributor tooling |
 
 Single-feature extras that don't fit the 5 categories above: `[export]` (dashboard Parquet/Excel),
-`[wandb]`, `[mlflow]`, `[semantic]` (`sentence-transformers`, for `PerformanceMonitor(use_semantic_hallucination=True)`). Full package-by-package breakdown: [`pyproject.toml`](https://github.com/bullpeng72/Agent-Evaluator/blob/HEAD/pyproject.toml).
+`[wandb]`, `[mlflow]`, `[semantic]` (`sentence-transformers`, for `PerformanceMonitor(use_semantic_hallucination=True)`),
+`[e2e]` (`playwright`, for `browser_execution.py`'s headless-Chromium rendering check — opt-in only,
+run `python -m playwright install chromium` after installing). Full package-by-package breakdown: [`pyproject.toml`](https://github.com/bullpeng72/Agent-Evaluator/blob/HEAD/pyproject.toml).
 
 ---
 
@@ -318,13 +320,14 @@ agent_evaluator/
                       #   opencode, claude)
 
 Evaluator_Examples/   # 33 example files (ch01–ch33)
-tests/                # 5,795+ test functions
+tests/                # 5,977+ test functions
 ```
 
 ---
 
 ## Changelog
 
+- **v1.5.2** (2026-12-22) — Trajectory step judging (Agent-as-a-Judge style) and a live response-content guardrail; a multi-turn user simulator and a security injection-vector taxonomy; adversarial tool-response injection detection; gate trust gating, a Korean OOV lexicon check, and executable-output verification; fix: async `fault_injection` no longer leaks across calls; fix: the `full` install extra was missing `kiwipiepy`, and the HTML report now renders trajectory-judgment results, shared-cause RCA explanations, and the baseline-to-current git diff (previously computed but never shown); fix: one failed LLM Judge call (bad key, network error, timeout) no longer wipes out every Gate A–G score for the whole report.
 - **v1.5.1** (2026-12-21) — Per-provider/pipeline target overrides in `.aoo/targets.json`; a `--locale` flag for `agent-eval gate --html-out`; `agent-eval status`; NO_COLOR support; fix: a blocked network no longer breaks token estimation.
 - **v1.5.0** (2026-12-09) — Judge against the real request and acceptance criteria; latency vs. history; did the code change work; calibration advice from people's verdicts; risk-first LLM judging; full Korean report.
 - **v1.4.1** (2026-12-09) — Fix: one Korean tokenizer per process (10x faster); registry safe under concurrent writers.

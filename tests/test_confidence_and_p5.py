@@ -189,3 +189,50 @@ class TestReportIntegration:
         html = _build_score_breakdown("F", hg)
         assert "Insufficient data" in html
         assert "min_samples=5" in html
+
+
+class TestMetricCiDataConsolidation:
+    """Report-quality audit (2026-12-22): `_metric_ci_data()` used to be a
+    second, independent bootstrap-CI implementation (its own call to
+    `bootstrap_mean_ci` + its own degenerate-CI check), separate from the
+    published `insights.metric_confidence` field's `_metric_confidence_section()`
+    — a drift risk where the JSON output and this HTML badge could silently
+    disagree. Fixed: `_metric_ci_data` is now a thin key-renaming adapter over
+    `_metric_confidence_section`. These tests pin the adapter's output shape
+    (this module's long-standing `tcr_ci`/`acc_ci`/`n` names) against the
+    insights-side function's own output for the same tasks."""
+
+    def _raw_tasks(self, scores):
+        from types import SimpleNamespace
+
+        return [
+            SimpleNamespace(raw={"completion_score": s, "accuracy_score": s})
+            for s in scores
+        ]
+
+    def test_matches_insights_metric_confidence_for_same_tasks(self):
+        from agent_evaluator.reporting.comprehensive_report import _metric_ci_data
+        from agent_evaluator.reporting.insights import _metric_confidence_section
+
+        scores = [1.0, 0.0, 1.0, 1.0, 0.0, 1.0, 1.0, 0.0]
+        tasks = self._raw_tasks(scores)
+        ci = _metric_ci_data(tasks)
+        ins_ci = _metric_confidence_section(
+            [{"completion_score": s, "accuracy_score": s} for s in scores]
+        )
+        assert ci["n"] == ins_ci["n_tasks"]
+        assert list(ci["tcr_ci"]) == ins_ci["tcr_ci_pct"]
+        assert list(ci["acc_ci"]) == ins_ci["accuracy_ci_pct"]
+        assert ci["tcr_ci_halfwidth"] == ins_ci["tcr_ci_halfwidth"]
+
+    def test_degenerate_ci_flagged_via_adapter(self):
+        from agent_evaluator.reporting.comprehensive_report import _metric_ci_data
+
+        ci = _metric_ci_data(self._raw_tasks([1.0] * 10))
+        assert ci.get("tcr_ci_degenerate") is True
+        assert ci.get("tcr_constant_value") == 1.0
+
+    def test_empty_tasks_returns_empty_dict(self):
+        from agent_evaluator.reporting.comprehensive_report import _metric_ci_data
+
+        assert _metric_ci_data([]) == {}

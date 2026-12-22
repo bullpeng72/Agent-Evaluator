@@ -122,7 +122,13 @@ tcr_mean_pct, tcr_stdev_pp, detectable_change_pp, note}|null, cadence{n_interval
 median_days_between_runs, last_gap_days}|null}|null (SPEC-041 P48 — history_dir의 형제 결과 JSON
 ≥4개를 가로질러: 계속 실패하는 시그니처 + 변하지 않은 평가셋의 run-to-run TCR 노이즈 밴드 + 실행 주기.
 history_dir 없거나 <4 run이면 null),
-shared_cause_explanations, newly_unmeasured_gates, experiment_metadata}`.
+shared_cause_explanations (2026-12-22 리포트 품질 감사: `rca/diagnose.py`의 `SharedCauseCheck`
+최소-설명-집합 선택 결과를 담지만 HTML 리포트에는 하위호환 필드 `sla_shared_cause_check`만 렌더되어
+왔음(체크가 SLA 1개뿐이라 지금까지는 내용이 같았음) — `comprehensive_report.py::_build_diagnosis()`가
+이제 `shared_cause_explanations`를 범용으로 순회 렌더(향후 SLA 외 체크가 추가돼도 자동 노출) +
+`independently_investigate_gates`를 "공유 원인 없음 — 개별 조사 필요" 배너로 추가. 단일 Gate만
+감지된 경우(비교 자체가 무의미)엔 배너 생략. `tests/test_report_diagnosis_section.py::
+TestSharedCauseExplanations`(5건)), newly_unmeasured_gates, experiment_metadata}`.
 스키마 정본: **`agent_evaluator/schemas/insights.schema.json`**(Draft 2020-12, SPEC-041 P20) —
 `build_insights()` 출력이 이 스키마를 위반하면 안 된다(전 object `additionalProperties:true`로 전방 호환,
 nullable 섹션은 신호 없으면 null). `tests/test_insights_schema.py`가 여러 시나리오로 검증.
@@ -676,6 +682,15 @@ accuracy_ci_degenerate}` · `review_queue.systemic_note` · `sample_guidance.deg
 +367", review_queue 18→6 + systemic_note, coverage_warnings에 스코어러 불일치 경고. 근본 치료는 여전히
 동봉 저장소 `eval/`에서 `response.category`/`priority`를 필드 단위로 채점하는 것 — 이 5건은 "다시 이런
 실행이 와도 리포트가 스스로 '이 숫자 믿지 마라'라고 말하게" 하는 방어선.
+
+> **후속 수정 (2026-12-22, 리포트 품질 감사)**: 이 문단이 쓰였을 당시 `_metric_ci_data`는 "같은 degenerate
+> 감지"를 **독립적으로 재구현**한 두 번째 코드였다 — `bootstrap_mean_ci` 호출도, degenerate 체크도 별도.
+> 두 구현이 P63 수정처럼 수동으로 동기화되는 데 의존했고, 다음 수정이 한쪽에만 들어가면 **JSON
+> `insights.metric_confidence`와 이 HTML 배지가 서로 다른 신뢰구간을 보여줄 수 있는 구조**였음(실제
+> 드리프트는 발견 안 됐지만 구조적 위험). `_metric_ci_data`를 `_metric_confidence_section`을 그대로
+> 호출하는 얇은 키 이름 변환 어댑터로 교체(TaskResult류 객체 → 평범한 dict 정규화 + `tcr_ci_pct`→`tcr_ci`
+> 등 이 모듈의 기존 키 이름으로 리네임만, 호출부 3곳 전부 무변경). `test_confidence_and_p5.py::
+> TestMetricCiDataConsolidation`(3건: insights 쪽과 동일 출력 확인·degenerate 플래그 전파·빈 입력).
 
 ## Round 8 — P53–P62 (8th gap analysis, user approved "순서대로 구현")
 

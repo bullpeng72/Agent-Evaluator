@@ -91,8 +91,7 @@ KEY_DEFS: list[dict] = [
         "env":      "OPENAI_API_KEY",
         "label":    "OpenAI API Key",
         "required": False,
-        "extra":    "llm",
-        "used_for": "@agent_eval(framework='openai') · LLMJudge · DeepEval · Ragas (pip install 'agent-evaluator[llm]')",
+        "used_for": "@agent_eval(framework='openai') · LLMJudge · DeepEval · Ragas (already a core dependency — just add the key)",
         "url":      "https://platform.openai.com/api-keys",
         "prefix":   "sk-",
         "companion": [
@@ -104,8 +103,7 @@ KEY_DEFS: list[dict] = [
         "env":      "ANTHROPIC_API_KEY",
         "label":    "Anthropic API Key",
         "required": False,
-        "extra":    "llm",
-        "used_for": "@agent_eval(framework='anthropic') · Claude evaluation (pip install 'agent-evaluator[llm]')",
+        "used_for": "@agent_eval(framework='anthropic') · Claude evaluation (already a core dependency — just add the key)",
         "url":      "https://console.anthropic.com/settings/keys",
         "prefix":   "sk-ant-",
         "companion": [
@@ -408,11 +406,13 @@ def cmd_init(args: argparse.Namespace) -> int:  # noqa: C901
     print(_ok(f"Configuration saved → {save_path}"))
     print()
 
-    # 저장된 키에 따라 필요한 extra 설치 힌트
+    # 저장된 키에 따라 필요한 extra 설치 힌트 — "extra"가 없는 KEY_DEFS 항목(예: openai/
+    # anthropic는 코어 의존성이라 별도 extra가 없음)은 건너뛴다.
     extras_needed: list[str] = []
     for kd in KEY_DEFS:
-        if kd["env"] in to_save and kd.get("extra") not in extras_needed:
-            extras_needed.append(kd["extra"])
+        extra = kd.get("extra")
+        if kd["env"] in to_save and extra and extra not in extras_needed:
+            extras_needed.append(extra)
     if extras_needed:
         print(_dim("  Required packages:"))
         for extra in extras_needed:
@@ -510,9 +510,11 @@ def cmd_check(_args: argparse.Namespace) -> int:
     # 패키지 설치 상태
     print()
     print(f"{B}Package Status:{R}")
+    # extra=None → core dependency (openai/anthropic); "not installed" means the base
+    # install itself is broken/incomplete, not that an extra is missing.
     _PKG_MAP = [
-        ("openai",     "llm",        "@agent_eval(framework='openai') · LLMJudge · DeepEval · Ragas"),
-        ("anthropic",  "llm",        "@agent_eval(framework='anthropic') · LLMJudge"),
+        ("openai",     None,         "@agent_eval(framework='openai') · LLMJudge · DeepEval · Ragas"),
+        ("anthropic",  None,         "@agent_eval(framework='anthropic') · LLMJudge"),
         ("langchain",  "langchain",  "@agent_eval(framework='langchain') · LangChain integration"),
         ("deepeval",   "eval",       "DeepEvalAdapter"),
         ("ragas",      "eval",       "RagasAdapter"),
@@ -522,7 +524,11 @@ def cmd_check(_args: argparse.Namespace) -> int:
             importlib.import_module(pkg)
             print(f"  {G}✅{R}  {pkg:12s}  {_dim(usage)}")
         except ImportError:
-            print(f"  {D}⚪{R}  {pkg:12s}  {_dim(f'not installed  →  pip install agent-evaluator[{extra}]')}")
+            hint = (
+                "pip install --upgrade agent-evaluator"
+                if extra is None else f"pip install agent-evaluator[{extra}]"
+            )
+            print(f"  {D}⚪{R}  {pkg:12s}  {_dim(f'not installed  →  {hint}')}")
 
     print()
     print(_dim("  Run 'agent-eval init' to configure missing keys."))

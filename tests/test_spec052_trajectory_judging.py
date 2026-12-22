@@ -369,3 +369,79 @@ class TestMonitorWiring:
             d1["extra_metrics"]["harness_groups"]["A"]["score"]
             == d2["extra_metrics"]["harness_groups"]["A"]["score"]
         )
+
+
+class TestReportRender:
+    """Report-quality audit (2026-12-22): `insights.trajectory_judgment` had a
+    section in insights.py but no corresponding render — the CLAUDE.md
+    "adding an insight section" checklist step 4 was missed when SPEC-052
+    shipped. Covers the fix: `_build_trajectory_judgment` wired into the
+    evgrp-stats evidence group."""
+
+    def _mon_with_trajectory(self, tmp_path, *, flagged=False):
+        from agent_evaluator import PerformanceMonitor, create_taskresult
+
+        mon = PerformanceMonitor(output_dir=str(tmp_path))
+        judge = LLMJudge(model="claude-haiku-4-5-20251001", sample_rate=1.0)
+        flagged_steps = (
+            [{"step_index": 1, "reasoning": "redundant retry of the same search"}]
+            if flagged else []
+        )
+        judge._call_judge_trajectory = lambda *a, **kw: {
+            "task_id": "t1",
+            "skipped": False,
+            "scores": {"trajectory_quality": 1.5 if flagged else 4.5},
+            "flagged_steps": flagged_steps,
+            "reasoning": "took a roundabout path" if flagged else "direct and efficient",
+            "model": "m",
+            "cost_usd": 0.001,
+        }
+        judge.judge_trajectory("t1", question="q", tool_calls=[{"name": "x"}], final_response="r")
+        mon.llm_judge = judge
+        mon.record_task(
+            create_taskresult(task_id="t1", question="q", response="r",
+                               ground_truth="r", execution_time=0.1)
+        )
+        return mon
+
+    def test_section_renders_with_trajectory_data(self, tmp_path):
+        from agent_evaluator.reporting.comprehensive_report import (
+            generate_comprehensive_html_report,
+        )
+
+        html = generate_comprehensive_html_report(self._mon_with_trajectory(tmp_path))
+        assert 'id="trajectory-judgment"' in html
+        assert "Trajectory Judgment" in html
+        assert "4.50 / 5" in html
+
+    def test_flagged_steps_shown(self, tmp_path):
+        from agent_evaluator.reporting.comprehensive_report import (
+            generate_comprehensive_html_report,
+        )
+
+        html = generate_comprehensive_html_report(
+            self._mon_with_trajectory(tmp_path, flagged=True)
+        )
+        assert "redundant retry of the same search" in html
+
+    def test_absent_without_trajectory_data(self, tmp_path):
+        from agent_evaluator import PerformanceMonitor, create_taskresult
+        from agent_evaluator.reporting.comprehensive_report import (
+            generate_comprehensive_html_report,
+        )
+
+        mon = PerformanceMonitor(output_dir=str(tmp_path))
+        mon.record_task(
+            create_taskresult(task_id="t1", question="q", response="r",
+                               ground_truth="r", execution_time=0.1)
+        )
+        html = generate_comprehensive_html_report(mon)
+        assert 'id="trajectory-judgment"' not in html
+
+    def test_toc_label_present(self, tmp_path):
+        from agent_evaluator.reporting.comprehensive_report import (
+            generate_comprehensive_html_report,
+        )
+
+        html = generate_comprehensive_html_report(self._mon_with_trajectory(tmp_path))
+        assert '<a href="#trajectory-judgment">Trajectory</a>' in html

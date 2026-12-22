@@ -620,7 +620,7 @@ class GateCSharedAgg:
 
         _lj = getattr(t, "llm_judge", None)
         if _lj and not (_lj or {}).get("skipped"):
-            _faith = (_lj or {}).get("scores", {}).get("faithfulness")
+            _faith = ((_lj or {}).get("scores") or {}).get("faithfulness")
             if isinstance(_faith, (int, float)):
                 self.llm_faithfulness.add(float(_faith))
 
