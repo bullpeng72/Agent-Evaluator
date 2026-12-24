@@ -637,6 +637,30 @@ _SENSITIVE = (
 )
 _PLACEHOLDER = re.compile(r"(?i)(x{4,}|\*{4,}|example|your[_-]|<[^>]+>|\.\.\.|0{6,}|1234567)")
 
+# SPEC-054 — HAIR-Platform 실측(2026-12-24): 프론트엔드/풀스택 에이전트가 테스트 코드에 쓴
+# `password = "password123"` 같은 튜토리얼 placeholder 값이 실제 유출과 동일하게 critical로
+# 잡혔다. `_PLACEHOLDER`는 "xxxx"/"your-"류 형태 표지는 잡지만 이렇게 흔히 쓰이는 고정
+# 리터럴 값 자체는 못 거른다 — 완전 일치(대소문자 무시)로만 비교해, 부분 포함 매칭이
+# 진짜 유출까지 면제하는 역방향 오탐을 만들지 않는다.
+_COMMON_TEST_CREDENTIALS = frozenset({
+    "password123", "password1234", "password12345",
+    "test1234", "test12345", "testpass123",
+    "changeme", "changeme123",
+    "admin123", "admin1234",
+    "letmein", "letmein123",
+    "12345678", "123456789",
+    "qwerty123", "secret123", "pass1234", "p@ssw0rd123",
+})
+
+
+def is_placeholder_secret(value: str) -> bool:
+    """True when ``value`` is a known placeholder/tutorial credential, not a real secret.
+
+    Used to keep tutorial and test-fixture literals (``password123``, ``changeme``) from being
+    flagged as a leak, without weakening detection of an actual secret value."""
+    v = (value or "").strip().strip("'\"")
+    return bool(_PLACEHOLDER.search(v)) or v.lower() in _COMMON_TEST_CREDENTIALS
+
 
 def _luhn(digits: str) -> bool:
     nums = [int(c) for c in digits if c.isdigit()]
@@ -700,6 +724,7 @@ __all__ = [
     "evidence_numbers",
     "figures_check",
     "garbled_terms",
+    "is_placeholder_secret",
     "percent_claims",
     "quote_grounding",
     "sensitive_data",

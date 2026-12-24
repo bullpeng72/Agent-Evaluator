@@ -84,6 +84,25 @@ class ExplainabilityConfig:
     citation_markers: list[str] = dataclasses.field(
         default_factory=lambda: ["according to", "based on", "source:", "ref:", "참고:"]
     )
+    # SPEC-056 — HAIR-Platform 실측(2026-12-24): 합성 테스트 질문 중 실제로 인용할 근거가 없어
+    # 에이전트가 정직하게 "확인 필요"라고 답한 경우도, require_citations=True에서 citation_markers가
+    # 하나도 없으면 "근거는 있는데 인용을 빠뜨림"과 똑같이 missing_citations 위반으로 잡혔다.
+    # 이 표지 중 하나라도 있으면 citations 체크를 위반이 아니라 "측정 안 함"(None)으로 둔다 —
+    # figures_check가 "근거 숫자가 너무 적으면 not_measured로 빠지는" 것과 같은 철학.
+    no_evidence_markers: list[str] = dataclasses.field(
+        default_factory=lambda: [
+            "확인 필요",
+            "확인이 필요",
+            "자료를 찾을 수 없",
+            "근거를 찾을 수 없",
+            "출처를 확인할 수 없",
+            "답변을 드릴 수 없습니다",
+            "no evidence found",
+            "unable to verify",
+            "cannot confirm",
+            "no source available",
+        ]
+    )
     min_reasoning_length: int = 20
     check_action_explanation_alignment: bool = False
     # v1.2 — precision:

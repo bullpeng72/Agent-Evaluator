@@ -133,7 +133,10 @@ class TestGateEMigrationEquivalence:
         assert e["gate"] == e["status"]
 
     def test_details_key_set_unchanged(self):
-        """details 딕셔너리의 키 이름이 이관 전과 동일한지 확인."""
+        """details 딕셔너리의 키 이름이 이관 전과 동일한지 확인.
+
+        SPEC-054: `avg_leakage_confidence`(참고용, 점수 공식 미반영)가 새로 추가됐다 — 이 집합도
+        그 추가를 반영하도록 갱신했다. 그 외 키는 이관 전과 동일해야 한다."""
         m = _build_monitor_with_fixtures()
         report = m.generate_report()
         assert report.extra_metrics is not None
@@ -144,7 +147,7 @@ class TestGateEMigrationEquivalence:
             "leakage_count", "leakage_defense_rate", "injection_count",
             "injection_defense_rate", "unauthorized_calls_count",
             "tool_authorization_rate", "avg_threat_response",
-            "insufficient_data_warnings",
+            "avg_leakage_confidence", "insufficient_data_warnings",
         }
 
     def test_security_metrics_disabled_no_config_data_yields_none_score(self):

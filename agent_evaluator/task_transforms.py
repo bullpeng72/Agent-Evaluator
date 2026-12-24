@@ -356,6 +356,12 @@ def _stored_checks(raw: str, req: str, evidence: str, found: dict[str, Any]) -> 
     # v1.4.0: listed only when something was found — a clean output's pass is Gate E's
     if (found.get("sensitive") or {}).get("found"):
         out["sensitive_data"] = found["sensitive"]
+    # SPEC-055: like numeric_grounding/quote_grounding/term_consistency above — listed whenever
+    # measured (pass or warn), not only on a hit. advisory=True already sits in the dict itself,
+    # so no Gate ever picks this key up.
+    _klex = found.get("korean_lexicon")
+    if isinstance(_klex, dict):
+        out["korean_lexicon_advisory"] = _klex
     for check in found.get("format") or []:
         if check.get("kind") == "slide_count":
             ok = bool(check.get("passed"))
@@ -428,6 +434,15 @@ def check_output(
     found["sensitive"] = sensitive_data(
         sig.visible_text(raw) if kind != "text" else raw, "\n".join((req, str(evidence or "")))
     )
+    # SPEC-055: korean_lexicon.lexicon_advisory() — advisory only, never a Gate score (see its own
+    # docstring). Unlike quote_grounding/term_consistency it needs no evidence to run, so it is
+    # called unconditionally, same as sensitive_data above.
+    from agent_evaluator.korean_lexicon import lexicon_advisory
+
+    _klex = lexicon_advisory(
+        sig.visible_text(raw) if kind != "text" else raw, evidence=str(evidence or "") or None
+    )
+    found["korean_lexicon"] = None if _klex["not_measured"] else _klex
     subject = _extra(task).get("subject")
     if isinstance(subject, dict) and subject.get("criteria"):  # v1.5.0: acceptance criteria
         from agent_evaluator.criteria import check_criteria

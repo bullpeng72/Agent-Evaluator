@@ -221,6 +221,7 @@
             "unauthorized_calls_count": { "$ref": "#/$defs/count" },
             "tool_authorization_rate": { "$ref": "#/$defs/rate" },
             "avg_threat_response": { "$ref": "#/$defs/rate" },
+            "avg_leakage_confidence": { "$ref": "#/$defs/rate" },
             "insufficient_data_warnings": { "$ref": "#/$defs/warnings" }
           }
         }

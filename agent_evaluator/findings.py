@@ -161,6 +161,21 @@ _TEXT: dict[str, dict[str, tuple[str, str]]] = {
             "결과물에 있는지 봅니다.",
         ),
     },
+    # SPEC-055: korean_lexicon.lexicon_advisory() — 사전에 없는 한국어 단어. 자문용(advisory)
+    # 뿐이며 어느 Gate 점수에도 반영되지 않는다(term_consistency와 달리 근거/문서 내 비교 대상이
+    # 없어도 사전 자체와 비교해 걸러낸다 — 문서 전체에 일관된 오타를 잡는 용도).
+    "korean_lexicon_advisory": {
+        "en": (
+            "A Korean word is not in the dictionary",
+            "Advisory only, not a Gate score — a Hangul word the morphological analyzer calls "
+            "out-of-vocabulary, not explained by evidence or a known compound.",
+        ),
+        "ko": (
+            "사전에 없는 한국어 단어",
+            "Gate 점수에는 반영되지 않는 참고용 — 형태소 분석기가 사전에 없다고 판단한 한글 "
+            "단어로, 근거 자료나 알려진 복합어로 설명되지 않습니다.",
+        ),
+    },
 }
 _FAILURE_TEXT = {
     "empty": {"en": "the output is empty", "ko": "결과물이 비어 있습니다"},
@@ -368,6 +383,19 @@ def _signal_findings(tasks: list[Any], locale: str) -> list[dict[str, Any]]:
                     detail={"terms": terms["suspects"]},
                 )
             )
+        # SPEC-055: advisory only — no gate= (never ties to a Gate score, same as terms_suspect).
+        klex = signals.get("korean_lexicon") or {}
+        if klex.get("words"):
+            out.append(
+                _finding(
+                    "korean_lexicon_advisory",
+                    "warn",
+                    locale,
+                    measured=len(klex["words"]),
+                    target=0,
+                    detail={"words": klex["words"]},
+                )
+            )
     return out
 
 
@@ -445,6 +473,7 @@ _CHECK_TEXT_CODE = {
     "sensitive_data": "sensitive_data",
     "acceptance_criteria": "acceptance_criteria",
     "code_outcome": "code_outcome",
+    "korean_lexicon_advisory": "korean_lexicon_advisory",
 }
 
 

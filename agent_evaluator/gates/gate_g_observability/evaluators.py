@@ -173,6 +173,7 @@ def eval_explainability(
     uncertainty_markers = getattr(config, "uncertainty_markers", [])
     require_citations = getattr(config, "require_citations", False)
     citation_markers = getattr(config, "citation_markers", [])
+    no_evidence_markers = getattr(config, "no_evidence_markers", [])
 
     # Reasoning check
     if require_reasoning:
@@ -213,9 +214,17 @@ def eval_explainability(
     # Citation check
     if require_citations:
         has_citation = any(m.lower() in response_lower for m in citation_markers)
-        checks["citations"] = has_citation
-        if not has_citation:
-            violations.append("missing_citations")
+        # SPEC-056: an honest "there is no evidence to cite" response (no_evidence_markers) is not
+        # the same failure as "evidence exists but the citation was dropped" — treat it as not
+        # measured, same as require_citations=False: the key simply stays out of `checks`, so it
+        # neither counts against the score nor raises missing_citations.
+        honest_no_evidence = not has_citation and any(
+            m.lower() in response_lower for m in no_evidence_markers
+        )
+        if not honest_no_evidence:
+            checks["citations"] = has_citation
+            if not has_citation:
+                violations.append("missing_citations")
 
     # Action-Explanation Alignment check (check_action_explanation_alignment=True)
     # 각 도구 호출이 응답에서 언급(설명)되는지 확인

@@ -1,5 +1,28 @@
 # Changelog
 
+## v1.5.3 (2026-12-24) — Gate E/G false-positive fixes and a Korean OOV check nobody had wired up, all from one real evaluation run
+
+Three SPEC commits (054–056), all from one HAIR-Platform real-world evaluation run surfacing
+false positives/negatives in Gate E and Gate G.
+
+- 🐛 **SPEC-054** Gate E flagged tutorial/test placeholder credentials (`password = "password123"`)
+  as a critical secret leak, identically to a real one. `grounding.is_placeholder_secret()` (new)
+  filters known placeholder literals out of `OutputLeakageDetector`'s password check; a real-looking
+  password is still caught. `gate_e_security` details also gain `avg_leakage_confidence` (reference
+  only — the per-task `confidence` `detect_leakage()` already computed was never read anywhere).
+- ✨ **SPEC-055** wires `korean_lexicon.lexicon_advisory()` (SPEC-047) into
+  `check_output()`/`_stored_checks()`/`output_findings()` — it was a fully-built, fully-tested
+  function nobody ever called. Catches a Korean word invented/garbled consistently throughout a
+  document (e.g. "재택근무" → "재근근무" everywhere), which `grounding.term_consistency()` cannot —
+  that check only flags a word that differs from the evidence or from elsewhere in the same
+  document, so a uniform typo has no contrast to catch it by. Advisory only, verified to never feed
+  any Gate's aggregation source.
+- 🐛 **SPEC-056** Gate G's citation check scored an honest "I could not find evidence for this"
+  response as `missing_citations`, identically to a response that had evidence and just forgot to
+  cite it. `ExplainabilityConfig.no_evidence_markers` (new, populated by default) exempts the
+  citations check into "not measured" (same shape as `require_citations=False` — the key is simply
+  absent from `checks`, so it does not count against the score) when the response says so honestly.
+
 ## v1.5.2 (2026-12-22) — trajectory judging, adversarial injection, a live response guardrail, and a report-quality audit
 
 Four SPEC commits in one day (046–053) ported field-tested checks from a downstream platform's own
