@@ -83,6 +83,7 @@ def test_unknown_request_is_worded_in_korean():
     ("지정", "미지정"), ("지원", "미지원"), ("실행", "재실행"),   # prefixes
     ("독립", "독립적"), ("실행", "실행되"),                      # suffixes
     ("분해", "분리해"),                                          # a verb form
+    ("들어", "만들어"),                                          # v1.5.4 — HAIR-Platform contract review
 ])
 def test_production_false_alarms_are_gone(found, expected):
     assert _one_syllable_off(found, expected) is False

@@ -385,7 +385,13 @@ _ENDING_SYLLABLES = set("고다며요서면도만를을은는이가에의로와�
 # differs" warnings on three design / plan / code documents were false; 6 were one of these —
 # 지정↔미지정, 지원↔미지원, 실행↔재실행 (prefix), 독립↔독립적, 실행↔실행되 (suffix),
 # 분해↔분리해 (a verb form). The 7th (반사↔발사) is two real words; rules cannot tell them apart.
-_PREFIXES = set("미재비무불반부전총신구초탈")
+#
+# v1.5.4 — 들어↔만들어 (HAIR-Platform production pipeline, 2026-12-25: a contract-review stage
+# flagged "들어" as a typo of "만들어" and told the agent to "unify" them — both are ordinary,
+# unrelated Korean words that happen to share the character-level "drop one syllable" pattern this
+# rule looks for. Not a true prefix derivation (만들다 "make" isn't 만 + 들다 "lift/enter"), but
+# adding 만 here accepts the same false-negative trade-off the rest of this set already makes.
+_PREFIXES = set("미재비무불반부전총신구초탈만")
 _SUFFIXES = set("적화성해되된됨히상별용들식형님")
 _VERB_FORM_LAST = set("해했되된됨하한함")
 
