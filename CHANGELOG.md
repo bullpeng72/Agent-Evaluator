@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.5.4 (2026-12-26) — term_consistency false positive on ordinary Korean word pairs
+
+- 🐛 A HAIR-Platform production pipeline (contract review stage) had `term_consistency` flag
+  "들어" as a typo of "만들어" and tell the agent to "unify" them — both are ordinary, unrelated
+  Korean words that happen to share the character-level "drop one syllable" pattern the rule
+  looks for. `_PREFIXES` in `grounding.py` gains 만, accepting the same false-negative trade-off
+  the rest of that set already makes (지정/미지정, 실행/재실행, etc.).
+
 ## v1.5.3 (2026-12-24) — Gate E/G false-positive fixes and a Korean OOV check nobody had wired up, all from one real evaluation run
 
 Three SPEC commits (054–056), all from one HAIR-Platform real-world evaluation run surfacing

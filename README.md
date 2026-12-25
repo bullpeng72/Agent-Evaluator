@@ -3,7 +3,7 @@
 [![PyPI version](https://img.shields.io/pypi/v/agent-evaluator.svg)](https://pypi.org/project/agent-evaluator/)
 [![Python Version](https://img.shields.io/badge/python-3.8%2B-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Version](https://img.shields.io/badge/version-1.5.3-brightgreen.svg)](https://github.com/bullpeng72/Agent-Evaluator)
+[![Version](https://img.shields.io/badge/version-1.5.4-brightgreen.svg)](https://github.com/bullpeng72/Agent-Evaluator)
 
 **Harness Engineering evaluation SDK that judges AI agent deployment readiness through 7 Gates.**
 
@@ -327,6 +327,7 @@ tests/                # 6,011+ test functions
 
 ## Changelog
 
+- **v1.5.4** (2026-12-26) — Fix: `term_consistency` no longer flags ordinary unrelated Korean word pairs (들어/만들어) as a typo.
 - **v1.5.3** (2026-12-24) — Gate E/G false-positive fixes (test-placeholder passwords, honest no-evidence citations) and SPEC-047's orphaned Korean-OOV check finally wired into the pipeline.
 - **v1.5.2** (2026-12-22) — Trajectory step judging, a live response-content guardrail, adversarial tool-response injection, a multi-turn user simulator, and gate trust/Korean OOV/output-verification checks; fix: a failed LLM Judge call no longer wipes out every Gate A–G score; fix: the HTML report now renders trajectory judging, shared-cause RCA, and the baseline diff (previously computed but never shown).
 - **v1.5.1** (2026-12-21) — Per-provider/pipeline target overrides in `.aoo/targets.json`; a `--locale` flag for `agent-eval gate --html-out`; `agent-eval status`; NO_COLOR support; fix: a blocked network no longer breaks token estimation.
