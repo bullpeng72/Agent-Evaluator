@@ -311,7 +311,13 @@ dev = [
     # 상한 없는 ">=1.0.0"은 scripts/quality_ratchet.py의 mypy_errors 비교를 불안정하게 만든다 —
     # 코드를 안 건드려도 mypy 신버전이 기존 코드에서 새 오류를 더 잡아내 래칫이 허위로 FAIL한다
     # (2026-12-21 ~ 12-25, 코드 변경 없이 204 → 210으로 누적된 사례로 확인). 버전을 고정해 재현 가능하게.
-    "mypy==2.5.0",
+    # ruff+mypy(quality ratchet) job은 Python 3.11에서만 돈다(quality_ratchet.py가 실제로
+    # 비교하는 건 그 환경의 mypy==2.5.0 결과, baseline도 그 수치). mypy 2.x는 Python 3.10+ 전용이라
+    # py3.8/3.9 pytest job의 `pip install -e ".[dev]"` 자체가 깨지므로(mypy는 그 job에서 쓰이지도
+    # 않음) 설치만 되면 되는 구버전으로 마커 분기 — setuptools 핀과 같은 패턴.
+    "mypy==2.5.0; python_version >= '3.10'",
+    "mypy==1.19.1; python_version == '3.9'",
+    "mypy==1.14.1; python_version < '3.9'",
     "build>=1.0.0",
     "twine>=5.0.0",
     "pre-commit>=3.0.0",
