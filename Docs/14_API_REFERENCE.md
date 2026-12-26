@@ -1,12 +1,12 @@
 # API Reference
 
-Full API documentation for Agent Evaluator v1.5.4.
+Full API documentation for Agent Evaluator v1.5.5.
 
 ---
 
 ## Version info
 
-- **Version:** v1.5.4
+- **Version:** v1.5.5
 - **Python:** 3.8+
 - **Last updated:** 2026-12-26
 
@@ -1884,4 +1884,4 @@ FrameworkLiteral,   # a Literal of the 24 frameworks (plus "native")
 
 ---
 
-*Agent Evaluator v1.5.4 — [GitHub](https://github.com/bullpeng72/Agent-Evaluator) | [example directory](../Evaluator_Examples/)*
+*Agent Evaluator v1.5.5 — [GitHub](https://github.com/bullpeng72/Agent-Evaluator) | [example directory](../Evaluator_Examples/)*

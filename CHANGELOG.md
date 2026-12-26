@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.5.5 (2026-12-26) — term_consistency false positive on 법리/법률 (distinct legal terms)
+
+- 🐛 The same HAIR-Platform contract-review pipeline had `term_consistency` flag "법리" as a
+  typo of "법률" and tell the agent to unify them — same length, same leading consonant (ㄹ),
+  but two distinct real legal terms (법리 = legal reasoning/principle, 법률 = statute/law
+  itself), like the existing 반사/발사 case. Both added to `_COMMON_TERMS` in `grounding.py` so
+  neither is treated as a broken fragment of the other.
+
 ## v1.5.4 (2026-12-26) — term_consistency false positive on ordinary Korean word pairs
 
 - 🐛 A HAIR-Platform production pipeline (contract review stage) had `term_consistency` flag
