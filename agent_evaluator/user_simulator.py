@@ -21,7 +21,7 @@ LLM-backed one costs exactly what the host's own call costs, same as
 from __future__ import annotations
 
 import dataclasses
-from typing import Any, Callable, Union
+from typing import Any, Callable, Dict, List, Union
 
 from .core.trackers.conversation import ConversationSession
 
@@ -62,8 +62,10 @@ class SimulationConfig:
     stop_on_agent_phrases: tuple[str, ...] = ()
 
 
-UserTurnFn = Callable[[SimulatedPersona, list[dict[str, str]]], Union[str, None]]
-AgentTurnFn = Callable[[str, list[dict[str, str]]], str]
+# 대입문의 우변이라 `from __future__ import annotations`가 적용되지 않고 즉시 평가된다 —
+# bare list[...]/dict[...] 서브스크립팅은 Python 3.9+ 전용(PEP 585)이라 typing.List/Dict 사용.
+UserTurnFn = Callable[[SimulatedPersona, List[Dict[str, str]]], Union[str, None]]
+AgentTurnFn = Callable[[str, List[Dict[str, str]]], str]
 
 
 def simulate_conversation(

@@ -121,7 +121,11 @@ def test_default_never_executes_without_docker_or_opt_in(monkeypatch):
 # ---------------------------------------------------------------- compute_test_execution: real local execution
 
 
-def test_local_python_execution_reports_pass_and_fail():
+def test_local_python_execution_reports_pass_and_fail(monkeypatch):
+    # Docker가 PATH에 있으면 _isolation()이 allow_local_exec=True보다 그걸 우선시해 "local"이 아닌
+    # "docker"를 반환한다(CI 러너엔 Docker가 기본 설치돼 있어 이 테스트가 그 환경에서만 실패했다) —
+    # 여기서 검증하려는 건 로컬 실행 경로 자체이므로 Docker가 없다고 가정한다.
+    monkeypatch.setattr(ce.shutil, "which", lambda name: None)
     content = (
         "add.py:\n```python\ndef add(a, b):\n    return a + b\n```\n\n"
         "test_add.py:\n```python\n"

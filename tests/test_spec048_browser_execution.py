@@ -82,6 +82,9 @@ def test_sandbox_unavailable_without_opt_in_is_not_measured(monkeypatch):
 
 
 def test_browser_error_is_a_fail_not_a_not_measured(monkeypatch):
+    # compute_browser_execution()은 run_in_browser를 부르기 전에 playwright_installed()부터
+    # 확인한다 — CI 러너엔 Playwright가 없어 그걸 mock 안 하면 not_measured로 먼저 빠져버린다.
+    monkeypatch.setattr(be, "playwright_installed", lambda: True)
     monkeypatch.setattr(
         be, "run_in_browser", lambda *a, **k: {"error": "Browser execution exceeded 45s"}
     )
@@ -97,6 +100,7 @@ def test_browser_error_is_a_fail_not_a_not_measured(monkeypatch):
 
 
 def test_load_errors_and_blocked_requests_produce_a_combined_reason(monkeypatch):
+    monkeypatch.setattr(be, "playwright_installed", lambda: True)
     monkeypatch.setattr(
         be,
         "run_in_browser",
