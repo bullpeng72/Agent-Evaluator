@@ -65,6 +65,30 @@ _TEST_HINT_RE = re.compile(
 )
 
 
+def _stdlib_module_names() -> frozenset[str]:
+    """``sys.stdlib_module_names`` only exists on Python 3.10+ — derive the same set on 3.8/3.9
+    from the interpreter's own stdlib directory listing instead of hardcoding a version-specific
+    list that would silently drift out of date."""
+    if hasattr(sys, "stdlib_module_names"):
+        return frozenset(sys.stdlib_module_names)
+    import sysconfig
+
+    names = set(sys.builtin_module_names)
+    stdlib_dir = Path(sysconfig.get_paths()["stdlib"])
+    for entry in stdlib_dir.iterdir():
+        if entry.name.startswith("_") or entry.name == "test":  # "test" is CPython's own
+            continue  # internal test-suite package, not something a deliverable would import
+        if entry.is_dir():
+            if (entry / "__init__.py").exists():
+                names.add(entry.name)
+        elif entry.suffix == ".py":
+            names.add(entry.stem)
+    return frozenset(names)
+
+
+_STDLIB_MODULE_NAMES = _stdlib_module_names()
+
+
 def extract_files(content: str) -> dict[str, str]:
     """Splits the deliverable's Python code blocks into named files.
 
@@ -96,7 +120,7 @@ def extract_files(content: str) -> dict[str, str]:
         for a, b in _IMPORT_RE.findall(src):
             mod = a or b
             if (
-                mod not in sys.stdlib_module_names
+                mod not in _STDLIB_MODULE_NAMES
                 and mod != "pytest"
                 and f"{mod}.py" not in files
                 and mod not in wanted
