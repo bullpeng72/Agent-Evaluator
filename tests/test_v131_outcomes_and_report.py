@@ -547,3 +547,18 @@ def test_everyday_period_words_are_not_broken_terms():
     assert term_suspects(good, evidence) == []
     bad = "1분 착수 보고는 팀장이 한다. 발포 노트는 회의 전에 공유한다."  # real slips are still caught
     assert {s["found"] for s in term_suspects(bad, evidence)} == {"1분", "발포"}
+
+
+def test_legal_terms_are_not_confused_as_typos():
+    """법리/법률(2026-12-26, HAIR-Platform 계약서 검토 파이프라인 실측) — 같은 길이·같은 첫소리(ㄹ)라
+    `_one_syllable_off()`가 typo로 보지만, "반사/발사"처럼 둘은 전혀 다른 뜻의 정상 낱말이다
+    (법리=법 해석·논리, 법률=법령 그 자체)."""
+    from agent_evaluator.grounding import term_suspects
+
+    evidence = (
+        "본 계약은 상법 제105조에 따른 상인 간 거래로서 법률 적용 여부를 검토해야 한다. "
+        "법률 해석상 지연손해금의 상한은 법정 최고율을 넘을 수 없다. " * 3
+        + "계약 당사자는 법률에 따른 권리와 의무를 진다."
+    )
+    good = "법정 최고율 적용 법리는 상인 간 거래인지에 따라 달라진다."
+    assert term_suspects(good, evidence) == []
