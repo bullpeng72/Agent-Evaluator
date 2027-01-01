@@ -316,7 +316,7 @@ dev = [
     # py3.8/3.9 pytest job의 `pip install -e ".[dev]"` 자체가 깨지므로(mypy는 그 job에서 쓰이지도
     # 않음) 설치만 되면 되는 구버전으로 마커 분기 — setuptools 핀과 같은 패턴.
     "mypy==2.5.0; python_version >= '3.10'",
-    "mypy==1.19.1; python_version == '3.9'",
+    "mypy==2.5.0; python_version == '3.9'",
     "mypy==1.14.1; python_version < '3.9'",
     "build>=1.0.0",
     "twine>=5.0.0",
